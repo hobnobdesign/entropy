@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Entropy — Phase 2</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+  <div id="fx-layer"></div>
+
+  <header id="hud-top" class="panel">
+    <div class="title">ENTROPY <span class="badge">PHASE 2</span></div>
+
+    <div class="vitals-group">
+      <div class="bar-widget">
+        <div class="bar-label">
+          <span>HP</span>
+          <strong id="stat-hp">100 / 100</strong>
+        </div>
+        <div class="bar-track">
+          <div id="hp-bar-fill" class="bar-fill hp"></div>
+        </div>
+      </div>
+
+      <div class="bar-widget ap-widget">
+        <div class="bar-label">
+          <span>Turn <strong id="stat-turn">1</strong></span>
+          <span>AP: <strong id="stat-ap">500 / 500</strong></span>
+        </div>
+        <div class="bar-track">
+          <div id="ap-bar-fill" class="bar-fill ap"></div>
+          <div id="ap-bar-preview" class="bar-preview"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stats">
+      <span>Tick: <strong id="stat-tick">0</strong></span>
+      <span>Kills: <strong id="stat-kills">0</strong></span>
+      <span>Target: <strong id="stat-path">—</strong></span>
+    </div>
+
+    <div class="controls">
+      <button id="btn-shoot" type="button">Shoot (F)</button>
+      <button id="btn-wait" type="button">Wait (100)</button>
+      <button id="btn-end-turn" class="btn-primary" type="button">End Turn (Space)</button>
+      <button id="btn-center" type="button">Center (C)</button>
+      <button id="btn-restart" type="button">New Run (R)</button>
+    </div>
+  </header>
+
+  <div id="cursor-badge" class="cursor-badge hidden"></div>
+
+  <div id="gameover-banner" class="panel hidden">
+    <h2>YOU HAVE FALLEN</h2>
+    <p id="gameover-summary">Survived 1 turn · 0 hostiles defeated.</p>
+    <button id="btn-gameover-restart" class="btn-primary" type="button">Restart Run (R)</button>
+  </div>
+
+  <aside id="hud-log" class="panel">
+    <div class="panel-header">Combat &amp; Event Log</div>
+    <ul id="log-list"></ul>
+  </aside>
+
+  <footer id="hud-help" class="panel">
+    Left-click tile: walk (auto-stops on new danger) &nbsp;|&nbsp; Click enemy: melee (120 AP) or shoot (150 AP) &nbsp;|&nbsp; F: Shoot Mode &nbsp;|&nbsp; Space: End Turn &nbsp;|&nbsp; Esc: stop/cancel &nbsp;|&nbsp; WASD/Right-drag: pan
+  </footer>
+
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

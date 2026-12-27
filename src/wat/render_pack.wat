@@ -1,0 +1,366 @@
+  ;; Packs visible & explored world tiles (3-state Fog of War), 2.5D walls/trees,
+  ;; preview path waypoints, hover cursor, visible hostile NPCs, and the player actor
+  ;; into the WebGL2 Render Instance Buffer.
+  ;; Each instance is 32 bytes = 8 x f32:
+  ;;   [world_x, world_y, layer_z, sprite_id, r, g, b, vis]
+
+  (func $reset_render_buffer
+    (i32.store (global.get $HDR_RENDER_COUNT) (i32.const 0))
+    (i32.store (global.get $HDR_PLAYER_RENDER_IDX) (i32.const -1))
+  )
+
+  (func $push_render_instance
+    (param $wx f32)
+    (param $wy f32)
+    (param $lz f32)
+    (param $sprite f32)
+    (param $r f32)
+    (param $g f32)
+    (param $b f32)
+    (param $vis f32)
+    (local $count i32)
+    (local $addr i32)
+
+    (local.set $count (i32.load (global.get $HDR_RENDER_COUNT)))
+    (if (i32.ge_u (local.get $count) (global.get $RENDER_MAX_INSTANCES))
+      (then (return))
+    )
+
+    (local.set $addr
+      (i32.add
+        (global.get $RENDER_BASE)
+        (i32.mul (local.get $count) (global.get $RENDER_INSTANCE_STRIDE))
+      )
+    )
+
+    (f32.store (i32.add (local.get $addr) (global.get $RND_OFF_WORLD_X))   (local.get $wx))
+    (f32.store (i32.add (local.get $addr) (global.get $RND_OFF_WORLD_Y))   (local.get $wy))
+    (f32.store (i32.add (local.get $addr) (global.get $RND_OFF_LAYER_Z))   (local.get $lz))
+    (f32.store (i32.add (local.get $addr) (global.get $RND_OFF_SPRITE_ID)) (local.get $sprite))
+    (f32.store (i32.add (local.get $addr) (global.get $RND_OFF_R))         (local.get $r))
+    (f32.store (i32.add (local.get $addr) (global.get $RND_OFF_G))         (local.get $g))
+    (f32.store (i32.add (local.get $addr) (global.get $RND_OFF_B))         (local.get $b))
+    (f32.store (i32.add (local.get $addr) (global.get $RND_OFF_VIS))       (local.get $vis))
+
+    (i32.store (global.get $HDR_RENDER_COUNT) (i32.add (local.get $count) (i32.const 1)))
+  )
+
+  ;; Pack world tiles (respecting 3-state Fog of War), props, path pips, cursor, visible enemies, and player.
+  (func $pack_world_scene
+    (local $tx i32)
+    (local $ty i32)
+    (local $addr i32)
+    (local $terrain i32)
+    (local $wall i32)
+    (local $vis_state i32)
+    (local $vis_f f32)
+    (local $parity i32)
+    (local $r f32)
+    (local $g f32)
+    (local $b f32)
+    (local $i i32)
+    (local $plen i32)
+    (local $paddr i32)
+    (local $sx i32)
+    (local $sy i32)
+    (local $cum i32)
+    (local $ap i32)
+    (local $hx i32)
+    (local $hy i32)
+    (local $px i32)
+    (local $py i32)
+    (local $id i32)
+    (local $ex i32)
+    (local $ey i32)
+    (local $kind i32)
+    (local $hp_ratio f32)
+
+    (call $reset_render_buffer)
+
+    ;; 1. Terrain & 2.5D Walls/Trees across 64x64 world (skip VIS_UNSEEN tiles!)
+    (local.set $ty (i32.const 0))
+    (block $by
+      (loop $ly
+        (br_if $by (i32.ge_s (local.get $ty) (global.get $WORLD_H)))
+        (local.set $tx (i32.const 0))
+        (block $bx
+          (loop $lx
+            (br_if $bx (i32.ge_s (local.get $tx) (global.get $WORLD_W)))
+
+            (local.set $addr (call $world_tile_addr (local.get $tx) (local.get $ty)))
+            (local.set $vis_state (i32.load8_u (i32.add (local.get $addr) (global.get $TILE_OFF_VIS))))
+
+            (if (i32.gt_u (local.get $vis_state) (global.get $VIS_UNSEEN))
+              (then
+                (local.set $vis_f
+                  (select (f32.const 1.0) (f32.const 0.36)
+                    (i32.eq (local.get $vis_state) (global.get $VIS_VISIBLE))
+                  )
+                )
+                (local.set $terrain (i32.load8_u (i32.add (local.get $addr) (global.get $TILE_OFF_TERRAIN))))
+                (local.set $wall    (i32.load8_u (i32.add (local.get $addr) (global.get $TILE_OFF_WALL))))
+                (local.set $parity  (i32.and (i32.add (local.get $tx) (local.get $ty)) (i32.const 1)))
+
+                (if (i32.eq (local.get $terrain) (global.get $TERRAIN_DIRT_ROAD))
+                  (then
+                    (local.set $r (select (f32.const 0.42) (f32.const 0.38) (local.get $parity)))
+                    (local.set $g (select (f32.const 0.34) (f32.const 0.31) (local.get $parity)))
+                    (local.set $b (select (f32.const 0.24) (f32.const 0.21) (local.get $parity)))
+                  )
+                  (else
+                    (if (i32.eq (local.get $terrain) (global.get $TERRAIN_MUD))
+                      (then
+                        (local.set $r (select (f32.const 0.26) (f32.const 0.23) (local.get $parity)))
+                        (local.set $g (select (f32.const 0.22) (f32.const 0.19) (local.get $parity)))
+                        (local.set $b (select (f32.const 0.17) (f32.const 0.15) (local.get $parity)))
+                      )
+                      (else
+                        (if (i32.eq (local.get $terrain) (global.get $TERRAIN_STONE_FLOOR))
+                          (then
+                            (local.set $r (select (f32.const 0.36) (f32.const 0.33) (local.get $parity)))
+                            (local.set $g (select (f32.const 0.38) (f32.const 0.35) (local.get $parity)))
+                            (local.set $b (select (f32.const 0.40) (f32.const 0.37) (local.get $parity)))
+                          )
+                          (else
+                            (if (i32.eq (local.get $terrain) (global.get $TERRAIN_WATER))
+                              (then
+                                (local.set $r (select (f32.const 0.11) (f32.const 0.10) (local.get $parity)))
+                                (local.set $g (select (f32.const 0.26) (f32.const 0.23) (local.get $parity)))
+                                (local.set $b (select (f32.const 0.39) (f32.const 0.36) (local.get $parity)))
+                              )
+                              (else
+                                (local.set $r (select (f32.const 0.22) (f32.const 0.19) (local.get $parity)))
+                                (local.set $g (select (f32.const 0.33) (f32.const 0.29) (local.get $parity)))
+                                (local.set $b (select (f32.const 0.21) (f32.const 0.18) (local.get $parity)))
+                              )
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+
+                (call $push_render_instance
+                  (f32.convert_i32_s (local.get $tx))
+                  (f32.convert_i32_s (local.get $ty))
+                  (f32.const 0.0)
+                  (f32.convert_i32_s (global.get $SPRITE_TILE_DIAMOND))
+                  (local.get $r) (local.get $g) (local.get $b)
+                  (local.get $vis_f)
+                )
+
+                (if (i32.eq (local.get $wall) (global.get $WALL_STONE))
+                  (then
+                    (call $push_render_instance
+                      (f32.convert_i32_s (local.get $tx))
+                      (f32.convert_i32_s (local.get $ty))
+                      (f32.const 0.50)
+                      (f32.convert_i32_s (global.get $SPRITE_WALL_BLOCK))
+                      (f32.const 0.56) (f32.const 0.58) (f32.const 0.60)
+                      (local.get $vis_f)
+                    )
+                  )
+                  (else
+                    (if (i32.eq (local.get $wall) (global.get $WALL_TREE))
+                      (then
+                        (call $push_render_instance
+                          (f32.convert_i32_s (local.get $tx))
+                          (f32.convert_i32_s (local.get $ty))
+                          (f32.const 0.50)
+                          (f32.convert_i32_s (global.get $SPRITE_TREE))
+                          (f32.const 0.18) (f32.const 0.45) (f32.const 0.24)
+                          (local.get $vis_f)
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+
+            (local.set $tx (i32.add (local.get $tx) (i32.const 1)))
+            (br $lx)
+          )
+        )
+        (local.set $ty (i32.add (local.get $ty) (i32.const 1)))
+        (br $ly)
+      )
+    )
+
+    ;; 2. Preview Path waypoint pips (cyan within this turn's AP, amber beyond)
+    (local.set $ap (i32.load (global.get $HDR_PLAYER_AP)))
+    (local.set $plen (i32.load (global.get $HDR_PREVIEW_LEN)))
+    (local.set $i (i32.const 0))
+    (block $bp
+      (loop $lp
+        (br_if $bp (i32.ge_s (local.get $i) (local.get $plen)))
+        (local.set $paddr
+          (i32.add (global.get $PREVIEW_PATH_BASE) (i32.mul (local.get $i) (global.get $PATH_STEP_STRIDE)))
+        )
+        (local.set $sx  (i32.load16_s (i32.add (local.get $paddr) (global.get $PSTEP_OFF_X))))
+        (local.set $sy  (i32.load16_s (i32.add (local.get $paddr) (global.get $PSTEP_OFF_Y))))
+        (local.set $cum (i32.load16_s (i32.add (local.get $paddr) (global.get $PSTEP_OFF_CUM_COST))))
+
+        (if (i32.le_s (local.get $cum) (local.get $ap))
+          (then
+            (local.set $r (f32.const 0.25))
+            (local.set $g (f32.const 0.92))
+            (local.set $b (f32.const 0.88))
+          )
+          (else
+            (local.set $r (f32.const 0.96))
+            (local.set $g (f32.const 0.62))
+            (local.set $b (f32.const 0.20))
+          )
+        )
+
+        (call $push_render_instance
+          (f32.convert_i32_s (local.get $sx))
+          (f32.convert_i32_s (local.get $sy))
+          (f32.const 0.12)
+          (f32.convert_i32_s (global.get $SPRITE_PATH_PIP))
+          (local.get $r) (local.get $g) (local.get $b)
+          (f32.const 1.0)
+        )
+
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $lp)
+      )
+    )
+
+    ;; 3. Hover cursor ring (crimson if hovering visible enemy, cyan/amber if walkable, red if blocked)
+    (local.set $hx (i32.load (global.get $HDR_HOVER_X)))
+    (local.set $hy (i32.load (global.get $HDR_HOVER_Y)))
+    (if (i32.and (call $world_in_bounds (local.get $hx) (local.get $hy))
+                 (i32.gt_u (call $world_tile_vis (local.get $hx) (local.get $hy)) (global.get $VIS_UNSEEN)))
+      (then
+        (if (i32.gt_s (i32.load (global.get $HDR_HOVER_ENTITY)) (i32.const 1))
+          (then
+            ;; Hostile target lock
+            (local.set $r (f32.const 1.00))
+            (local.set $g (f32.const 0.28))
+            (local.set $b (f32.const 0.28))
+          )
+          (else
+            (if (i32.load (global.get $HDR_PREVIEW_REACHABLE))
+              (then
+                (if (i32.le_s (i32.load (global.get $HDR_PREVIEW_COST)) (local.get $ap))
+                  (then
+                    (local.set $r (f32.const 0.35))
+                    (local.set $g (f32.const 0.95))
+                    (local.set $b (f32.const 0.90))
+                  )
+                  (else
+                    (local.set $r (f32.const 0.96))
+                    (local.set $g (f32.const 0.72))
+                    (local.set $b (f32.const 0.25))
+                  )
+                )
+              )
+              (else
+                (local.set $r (f32.const 0.85))
+                (local.set $g (f32.const 0.26))
+                (local.set $b (f32.const 0.26))
+              )
+            )
+          )
+        )
+
+        (call $push_render_instance
+          (f32.convert_i32_s (local.get $hx))
+          (f32.convert_i32_s (local.get $hy))
+          (f32.const 0.18)
+          (f32.convert_i32_s (global.get $SPRITE_CURSOR_RING))
+          (local.get $r) (local.get $g) (local.get $b)
+          (f32.const 1.0)
+        )
+      )
+    )
+
+    ;; 4. Visible hostile NPCs (strictly hidden unless their tile is VIS_VISIBLE!)
+    (local.set $id (i32.const 2))
+    (block $be
+      (loop $le
+        (br_if $be (i32.ge_s (local.get $id) (global.get $MAX_ENTITIES)))
+        (i32.store16 (i32.add (global.get $ENT_RENDER_IDX_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.const -1))
+
+        (if (call $ent_is_alive (local.get $id))
+          (then
+            (local.set $ex (call $ent_x (local.get $id)))
+            (local.set $ey (call $ent_y (local.get $id)))
+            (if (i32.eq (call $world_tile_vis (local.get $ex) (local.get $ey)) (global.get $VIS_VISIBLE))
+              (then
+                (i32.store16
+                  (i32.add (global.get $ENT_RENDER_IDX_BASE) (i32.shl (local.get $id) (i32.const 1)))
+                  (i32.load (global.get $HDR_RENDER_COUNT))
+                )
+                (local.set $kind (call $ent_kind (local.get $id)))
+                (local.set $hp_ratio
+                  (f32.div
+                    (f32.convert_i32_s (call $ent_hp (local.get $id)))
+                    (f32.convert_i32_s (call $max_i32 (i32.const 1) (call $ent_max_hp (local.get $id))))
+                  )
+                )
+
+                ;; Distinct enemy silhouettes/colors by archetype
+                (if (i32.eq (local.get $kind) (global.get $KIND_SCOUT))
+                  (then
+                    ;; Fast Raider Scout: fiery orange
+                    (local.set $r (f32.const 0.98))
+                    (local.set $g (f32.const 0.56))
+                    (local.set $b (f32.const 0.18))
+                  )
+                  (else
+                    (if (i32.eq (local.get $kind) (global.get $KIND_BRUTE))
+                      (then
+                        ;; Heavy Brute: deep crimson-purple
+                        (local.set $r (f32.const 0.85))
+                        (local.set $g (f32.const 0.18))
+                        (local.set $b (f32.const 0.36))
+                      )
+                      (else
+                        ;; Scavenger: rusty red
+                        (local.set $r (f32.const 0.92))
+                        (local.set $g (f32.const 0.28))
+                        (local.set $b (f32.const 0.24))
+                      )
+                    )
+                  )
+                )
+
+                ;; Encode HP ratio into vis channel in [0.55..1.0] or pass 1.0 (full visible)
+                (call $push_render_instance
+                  (f32.convert_i32_s (local.get $ex))
+                  (f32.convert_i32_s (local.get $ey))
+                  (f32.const 0.45)
+                  (f32.convert_i32_s (global.get $SPRITE_ENEMY_MARKER))
+                  (local.get $r) (local.get $g) (local.get $b)
+                  (f32.add (f32.const 0.50) (f32.mul (local.get $hp_ratio) (f32.const 0.50)))
+                )
+              )
+            )
+          )
+        )
+        (local.set $id (i32.add (local.get $id) (i32.const 1)))
+        (br $le)
+      )
+    )
+
+    ;; 5. Player actor marker (if alive)
+    (if (call $ent_is_alive (i32.load (global.get $HDR_PLAYER_ID)))
+      (then
+        (i32.store (global.get $HDR_PLAYER_RENDER_IDX) (i32.load (global.get $HDR_RENDER_COUNT)))
+        (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+        (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+        (call $push_render_instance
+          (f32.convert_i32_s (local.get $px))
+          (f32.convert_i32_s (local.get $py))
+          (f32.const 0.45)
+          (f32.convert_i32_s (global.get $SPRITE_ACTOR_MARKER))
+          (f32.const 0.35) (f32.const 0.85) (f32.const 0.98)
+          (f32.const 1.0)
+        )
+      )
+    )
+  )

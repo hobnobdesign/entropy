@@ -1,0 +1,192 @@
+# Entropy — Design & Architecture Source of Truth
+
+> Living reference document for the **Entropy** project. Keep this updated as architecture, memory layouts, scope, and milestones evolve.
+
+---
+
+## 1. Vision & Inspirations
+
+**Entropy** is a 2.5D isometric, grid-based, turn-based open-world survival RPG.
+
+**Core Inspirations:**
+* **Project Zomboid** — Grounded survival, tension, visibility/fog-of-war, containers/scavenging, injuries.
+* **RimWorld** — Systemic simulation, body/status modeling, emergent stories, clean tactical readability.
+* **Dwarf Fortress** — Deep composable world & item simulation, deterministic world state.
+* **Kenshi** — Open-world exploration, usage-based skill progression, limb/injury consequences, gritty freedom.
+* **Doors of Trithius** — Tactile turn-based travel/combat, dynamic time/AP pacing, skill trees, crafting, smooth visual feedback over discrete turns.
+
+**Guiding Principle:** *Start small, plan big from the beginning.* Build playable vertical slices while keeping the foundational memory layout, data structures, and JS ↔ WASM boundary clean enough to scale to deep systemic simulation.
+
+---
+
+## 2. Locked-In Technical Stack & Scope
+
+| Area | Decision | Rationale |
+| :--- | :--- | :--- |
+| **Simulation Core** | Hand-written **WebAssembly Text (WAT)** compiled via **WABT (`wat2wasm`)** | Full control over flat linear memory, zero GC pauses, zero-copy GPU buffer generation, deterministic simulation. |
+| **Renderer** | **Custom WebGL2** | Instanced sprite/tile rendering directly from WASM memory, GPU depth sorting, shader-based fog-of-war & dynamic lighting. |
+| **UI Layer** | **Vanilla JS + HTML/CSS DOM** (no frameworks) | Dense survival/RPG UIs (inventories, crafting, skill trees, logs) thrive in native DOM; driven by WASM dirty-flag bitmasks. |
+| **Turn System** | **Dynamic AP / Time-Unit Timeline** | Every action costs ticks/AP scaled by actor speed; the world advances dynamically around the player (*Doors of Trithius* style). |
+| **World Verticality** | **Single-level 2.5D isometric** (like *Kenshi* / *RimWorld*) | Keeps pathfinding, FOV, picking, and chunk storage clean and tractable for initial scope (revisit only if scope intentionally expands later). |
+| **Tooling & Tests** | **Node.js** build script + native Node WASM headless test runner | Single-source-of-truth memory layout generation, modular `.wat` assembly, and fast CLI unit tests for A*, FOV, and turn logic. |
+
+---
+
+## 3. Core Architecture: JS Shell vs. WASM Simulation
+
+**Golden Rule:** WASM owns 100% of authoritative game state and simulation rules. JavaScript is a thin presentation, input, UI, asset-packing, and storage shell.
+
+* **WASM Core Owns:**
+  * World chunks, tile state, spatial occupancy, pathfinding (A*), line-of-sight & shadowcasting FOV.
+  * Entity state (SoA ECS), stats, body/injuries, inventories/containers, skills/XP, crafting rules, AI, turn timeline.
+  * Seeded PRNG and deterministic state transitions (Save/Load = serialized simulation arenas).
+* **JS Shell Owns:**
+  * WebGL2 renderer, sprite/tile texture atlases, camera pan/zoom, animations/tweens, particles, audio.
+  * Input handling (screen click → isometric tile picking → high-level commands).
+  * Vanilla DOM HUD & drawers (vitals, AP preview, inventory, crafting, skill trees, combat log).
+  * Boot-time JSON content loading & packing into WASM static data tables; IndexedDB/file persistence.
+
+---
+
+## 4. The Cohesive JS ↔ WASM Game Loop
+
+Two decoupled loops keep the simulation 100% deterministic while the game feels smooth at 60fps:
+
+1. **JS Presentation Loop (`requestAnimationFrame` @ 60fps):**
+   * **Hover / Preview (read-only):** Convert mouse `(mx, my)` → iso tile `(tx, ty)` and query WASM (`preview_path(tx, ty)`) for path tiles & tick/AP cost.
+   * **Input → Command Queue:** Clicks and hotkeys push fixed-size `i32` commands (`CLICK_TILE`, `USE_SKILL`, `ATTACK`, `CRAFT`, `WAIT`, `EQUIP`) into WASM's Command Buffer.
+   * **Simulation Step:** When no blocking animation is playing, JS invokes `wasm.step()` (or `wasm.step_auto_move()` while following a planned multi-tile path).
+   * **Event Playback:** JS drains the WASM Event Buffer (`EntityMoved`, `ProjectileFired`, `DamageDealt`, `SoundEmitted`, `Interrupted`) and plays smooth tweens/FX over real `dt`.
+   * **Zero-Copy WebGL2 Render:** JS uploads the WASM Render Instance Buffer directly via `gl.bufferSubData(gl.ARRAY_BUFFER, 0, renderView)`.
+   * **Dirty-Flag DOM Sync:** JS checks `dirty_flags` from WASM Page 0 and updates only the DOM panels whose bits are set, then clears the flags.
+
+2. **WASM Discrete Simulation Step (Dynamic Timeline):**
+   * Global integer clock `world_tick`; each acting entity has `next_tick` and `speed` (baseline `100`).
+   * Action tick cost: `cost = (base_cost * 100) / effective_speed` (modified by encumbrance, injuries, fatigue, skills).
+   * Executing a player action updates state atomically, advances `player.next_tick += cost`, and emits visual events.
+   * Multi-tile click-to-move stores the path in WASM and steps **one tile per beat** so spotting an enemy or hazard immediately cancels auto-walk.
+   * WASM then advances nearby active NPCs whose `next_tick <= player.next_tick` (via a binary min-heap), running their AI and emitting their events.
+   * Once the player is next on the timeline again, WASM recomputes FOV, packs visible instances into the Render Instance Buffer, sets UI `dirty_flags`, and returns `WAITING_FOR_PLAYER`.
+
+---
+
+## 5. Memory Layout Strategy (Fixed Arenas, No `malloc`)
+
+Linear memory is partitioned into static, fixed-size Struct-of-Arrays (SoA) arenas.
+
+| Arena / Region | Owner / Direction | Purpose |
+| :--- | :--- | :--- |
+| **Page 0: Header & Control Block** | Shared | `world_tick`, `rng_state`, `player_id`, `turn_state`, `dirty_flags`, buffer lengths/offsets, debug state. |
+| **Command Queue** | JS → WASM | Fixed-size `i32` command records (`type, arg0, arg1, arg2`). |
+| **Event Buffer** | WASM → JS | Fixed-size 32-byte visual/audio/log events emitted per sim step. |
+| **Render Instance Buffer** | WASM → WebGL2 | GPU-ready interleaved instance array (`world_x, world_y, sprite_id, light_vis, tint_rgba, flags`). |
+| **Static Data Tables** | JS → WASM (boot) | Read-only binary tables packed by JS from `data/*.json` (tiles, items, tag-based recipes, skills, creatures). No JSON parsing in WAT. |
+| **World Chunk Pool** | WASM | Fixed pool of active chunks (e.g., 9×9 chunks × 16×16 tiles). Compact tile records (terrain, wall/object, flags, visibility, occupant entity ID, item pile head). |
+| **ECS / Entity SoA Pools** | WASM | Parallel arrays indexed by `entity_id` (`comp_mask[]`, `pos_x[]`, `pos_y[]`, `next_tick[]`, `speed[]`, `hp[]`, `ai_state[]`), plus dedicated pools for Items, Inventory/Containers, Skills/XP, and Status Effects. |
+| **Scratchpad Arena** | WASM | Temporary working memory for A* open/closed heaps, path buffer, and FOV shadowcasting. Cleared fast via `memory.fill`. |
+
+### Single-Source-of-Truth Layout Generation
+To eliminate JS ↔ WAT offset drift bugs:
+* `schema/layout.mjs` defines every arena base address, capacity, struct stride, and field offset.
+* `tools/build.mjs` reads `schema/layout.mjs` and emits matching constants for both WAT and JS, concatenates modular `.wat` source files into one module, and invokes `wat2wasm` to produce the final `.wasm` binary.
+
+---
+
+## 6. Custom WebGL2 Isometric Pipeline
+
+* **Instanced Quad Rendering:** One static unit quad VBO + one dynamic instance buffer streamed directly from WASM memory; draws terrain, walls, items, and actors in 1–2 instanced draw calls using a sprite/tile texture atlas.
+* **GPU Depth Sorting:** Vertex shader derives `gl_Position.z` from `(tile_x + tile_y)` plus a small layer bias (`ground < decals/items < walls/actors < overlays`) using the WebGL2 depth buffer + alpha-cutout `discard` in the fragment shader. Translucent FX (fog, highlights, projectiles) render in a second blended pass.
+* **Fog of War & Lighting:** Per-tile visibility (`0 = unseen`, `1 = explored/dimmed`, `2 = visible`) and light values passed directly in instance attributes (or an `R8`/`RGBA8` lightmap texture backed by WASM memory).
+* **Mouse Picking:** Exact branchless 2×2 inverse isometric projection from `(mouse - camera)` to fractional `(tx, ty)`.
+
+---
+
+## 7. Core Systemic Pillars ("Plan Big")
+
+* **ECS / SoA Composition:** Entities composed via component bitmasks rather than OOP hierarchies.
+* **Data-Driven Content (`data/*.json`):** Tiles, items, recipes, skill trees, and creatures authored in JSON and packed into binary WASM tables at startup.
+* **Unified Action System:** Every verb (`Move`, `Shoot`, `Melee`, `Reload`, `OpenDoor`, `Craft`, `Bandage`) carries `base_tick_cost`, validation, execution, noise level, and skill XP hooks.
+* **Tag-Based Crafting & Nested Containers:** Recipes match item tag bitmasks (`HAS_CUTTING_EDGE`, `MAT_WOOD`, `LIQUID_WATER`) via fast bitwise `i32.and` checks. Items can act as containers holding other items.
+* **Survival & Body Simulation:** Stamina, hunger, thirst, temperature, and wounds/bleeding/limb debuffs tied to `world_tick`.
+* **Usage-Based Skills & Skill Trees:** Performing actions awards skill XP; skill trees unlock recipes, abilities, and action-cost/accuracy modifiers.
+* **Determinism & Binary Saves:** Seeded PRNG in WASM + versioned snapshots of simulation arenas.
+
+---
+
+## 8. Planned Project Structure
+
+```text
+entropy/
+├── DESIGN.md                  # This living source-of-truth document
+├── tools/
+│   └── build.mjs              # Generates layout constants (JS+WAT), merges & compiles .wat → .wasm
+├── schema/
+│   └── layout.mjs             # Single source of truth for memory map, struct sizes & field offsets
+├── data/                      # JSON game definitions (tiles, items, recipes, skills, creatures)
+├── src/
+│   ├── wat/
+│   │   ├── header.wat         # Memory import/export, globals, debug imports (log_i32, trap)
+│   │   ├── math.wat           # Seeded PRNG, fixed-point helpers, min/max/abs
+│   │   ├── world.wat          # Chunk lookup, tile getters/setters, passability, LOS blocking
+│   │   ├── ecs.wat            # Entity spawn/despawn, SoA component pools
+│   │   ├── astar.wat          # Binary heap + A* pathfinder in scratchpad
+│   │   ├── fov.wat            # Shadowcasting FOV + 3-state fog-of-war
+│   │   ├── turn.wat           # Timeline scheduler, player/NPC stepping, event emission
+│   │   ├── actions.wat        # Unified actions (move, attack, interact, craft)
+│   │   └── render_pack.wat    # Packs visible tiles/entities into the WebGL2 instance buffer
+│   └── web/
+│       ├── index.html
+│       ├── style.css
+│       ├── main.js            # Boot, JSON→binary data packing, requestAnimationFrame loop
+│       ├── wasm_bridge.js     # Loads .wasm, exposes typed-array views & command helpers
+│       ├── renderer.js        # Custom WebGL2 instanced iso renderer + shaders + camera
+│       ├── input.js           # Camera pan/zoom, screen→iso tile picking, hotkeys
+│       └── ui.js              # Dirty-flag driven vanilla DOM panels & combat log
+└── tests/
+    └── sim.test.mjs           # Headless Node.js unit tests instantiating game.wasm directly
+```
+
+---
+
+## 9. Roadmap & Milestones
+
+### Phase 0 — Toolchain & Memory Bridge *(Complete)*
+- [x] Verify `node` and `wat2wasm` in shell environment.
+- [x] Create `schema/layout.mjs` (initial Page 0 header, command buffer, event buffer, render instance buffer + reserved arenas for Phases 1–4).
+- [x] Create `tools/build.mjs` to generate layout constants (`build/generated_layout.wat` & `src/web/generated_layout.js`), concatenate `.wat` modules, and compile `build/game.wasm` via `wat2wasm`.
+- [x] Create starter WAT modules (`src/wat/imports.wat`, `math.wat`, `render_pack.wat`, `core.wat`) with `env.log_i32` debug import, command queue, event buffer, and GPU render packer.
+- [x] Create headless Node.js test harness (`tests/sim.test.mjs`) verifying WASM memory bridge (6/6 tests passing).
+- [x] Create minimal local dev server (`tools/dev_server.mjs`) + `src/web/` shell rendering a WebGL2 instanced isometric scene driven directly from WASM linear memory.
+
+### Phase 1 — Isometric Map, Camera & Click-to-Move *(Complete)*
+- [x] Chunked single-level world storage (`src/wat/world.wat`: 4×4 chunks × 16×16 tiles = 64×64 world) + deterministic terrain/ruins/pond/crossroads test map generator.
+- [x] Custom WebGL2 instanced isometric renderer (`src/web/renderer.js`) with 2.5D extruded stone walls, layered pine trees, explorer pawn, and GPU depth sorting.
+- [x] Camera pan/zoom + exact inverse-isometric mouse-to-tile picking + hovered tile highlight (cyan/amber/red).
+- [x] 8-directional A* pathfinder in `src/wat/astar.wat` using scratchpad binary min-heap, weighted terrain costs, and corner-cutting prevention + live hover thick WebGL2 path line & AP cost preview (cyan = this turn, amber = future turns).
+- [x] Smooth tile-to-tile walking via `EVT_ENTITY_MOVED` GPU instance patching with per-turn AP budget (`500 AP` default), automatic turn end when AP hits 0, and seamless multi-turn path continuation across turns (`Esc` cancels mid-walk).
+
+### Phase 2 — Dynamic Timeline, FOV & Tactical Combat *(Complete)*
+- [x] SoA ECS entity pool (`src/wat/ecs.wat`) inside `ECS_POOLS_BASE` + spatial tile occupancy tracking (`TILE_OFF_OCCUPANT`) with player + 3 hostile archetypes (Scavenger, Raider Scout, Brute).
+- [x] Dynamic tick-based NPC timeline scheduler & AI (`src/wat/turn.wat`: patrol, sight detection, chase, melee attack) advancing automatically alongside every player action.
+- [x] Exact integer Bresenham LOS & 3-state Fog of War (`src/wat/fov.wat`: Unseen / Explored memory fog / Visible) rendered in WebGL2 shader, plus automatic auto-walk danger interrupts (`EVT_DANGER_SPOTTED`) when a new hostile enters FOV.
+- [x] Melee (120 AP) & Ranged (150 AP) tactical combat with LOS/range hit chance calculation, targeting laser preview (`F` Shoot Mode or hover enemy), WebGL2 projectile tracers, integrated enemy overhead HP bars, floating damage/miss/spotted popups, HP/Kills HUD, and Game Over / Restart (`R`).
+
+### Phase 3 — Data Packing, Items, Inventory & Tag-Based Crafting *(Next Up)*
+- [ ] JSON → binary table packer (`data/*.json` loaded into WASM static tables at boot).
+- [ ] Item & nested container pools, ground loot rendering, pickup/drop/equip actions.
+- [ ] Tag-bitmask crafting system + vanilla DOM Inventory, Inspect, and Crafting panels synced via `dirty_flags`.
+
+### Phase 4 — Survival Vitals, Skill Trees & Open-World Streaming
+- [ ] Survival vitals (stamina, hunger, thirst, wounds/bleeding) advancing with `world_tick`.
+- [ ] Usage-based XP + skill tree data & UI panel affecting tick costs, accuracy, and recipe/ability unlocks.
+- [ ] Dynamic chunk streaming & unloading + procedural open-world generation.
+- [ ] Versioned binary Save/Load straight from WASM simulation arenas.
+
+---
+
+## 10. Status Log
+
+* **2026-12-27:** Defined project vision, tech stack (WAT + Custom WebGL2 + Vanilla JS/DOM), memory-arena architecture, dynamic timeline game loop, and phased roadmap.
+* **2026-12-27:** Completed **Phase 0** — verified Node.js (`v26.15.1`) & `wat2wasm` (`1.0.42`), built single-source-of-truth layout codegen, WAT assembler/compiler pipeline, starter WAT sim modules, 6 passing headless Node WASM tests, custom WebGL2 instanced iso renderer, and zero-dependency dev server.
+* **2026-12-27:** Completed **Phase 1** — built 64×64 chunked world & ruins generator (`world.wat`), 8-directional weighted A* pathfinder with binary min-heap (`astar.wat`), per-turn AP budget & step-by-step path execution (`core.wat`), 2.5D extruded walls/trees + thick AP-colored path line overlay (`renderer.js`), smooth tile-to-tile walk animation & AP preview HUD (`main.js`), and 6 passing headless WASM tests.
+* **2026-12-27:** Completed **Phase 2** — built SoA ECS entity pool (`ecs.wat`), Bresenham LOS & 3-state Fog of War with auto-walk danger interrupts (`fov.wat`), dynamic tick-based NPC timeline AI & melee/ranged combat (`turn.wat`), Fog of War & enemy HP-bar shaders + targeting laser/tracers/floating combat popups (`renderer.js`, `main.js`), and 7 passing headless WASM tests. Ready for **Phase 3**.

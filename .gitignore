@@ -1,0 +1,13 @@
+# Generated build outputs (rebuilt via `npm run build`)
+build/
+src/web/generated_layout.js
+
+# Dependencies & local logs
+node_modules/
+*.log
+
+# OS / Editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

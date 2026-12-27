@@ -1,0 +1,653 @@
+  ;; Core lifecycle, AP/turn budget, FOV + dynamic NPC timeline stepping,
+  ;; combat command dispatch, and event emission.
+
+  (func $set_dirty (param $mask i32)
+    (i32.store
+      (global.get $HDR_DIRTY_FLAGS)
+      (i32.or (i32.load (global.get $HDR_DIRTY_FLAGS)) (local.get $mask))
+    )
+  )
+
+  (func $push_event
+    (param $type i32)
+    (param $actor_id i32)
+    (param $x0 i32)
+    (param $y0 i32)
+    (param $x1 i32)
+    (param $y1 i32)
+    (param $value i32)
+    (param $flags i32)
+    (local $count i32)
+    (local $addr i32)
+
+    (local.set $count (i32.load (global.get $HDR_EVENT_COUNT)))
+    (if (i32.ge_u (local.get $count) (global.get $EVENT_MAX))
+      (then (return))
+    )
+
+    (local.set $addr
+      (i32.add
+        (global.get $EVENT_BASE)
+        (i32.mul (local.get $count) (global.get $EVENT_STRIDE))
+      )
+    )
+
+    (i32.store (i32.add (local.get $addr) (global.get $EVT_OFF_TYPE))     (local.get $type))
+    (i32.store (i32.add (local.get $addr) (global.get $EVT_OFF_ACTOR_ID)) (local.get $actor_id))
+    (i32.store (i32.add (local.get $addr) (global.get $EVT_OFF_X0))       (local.get $x0))
+    (i32.store (i32.add (local.get $addr) (global.get $EVT_OFF_Y0))       (local.get $y0))
+    (i32.store (i32.add (local.get $addr) (global.get $EVT_OFF_X1))       (local.get $x1))
+    (i32.store (i32.add (local.get $addr) (global.get $EVT_OFF_Y1))       (local.get $y1))
+    (i32.store (i32.add (local.get $addr) (global.get $EVT_OFF_VALUE))    (local.get $value))
+    (i32.store (i32.add (local.get $addr) (global.get $EVT_OFF_FLAGS))    (local.get $flags))
+
+    (i32.store (global.get $HDR_EVENT_COUNT) (i32.add (local.get $count) (i32.const 1)))
+  )
+
+  ;; Recompute hover preview path, hovered visible entity, LOS, and hit chance.
+  (func $recompute_hover_info
+    (local $px i32)
+    (local $py i32)
+    (local $hx i32)
+    (local $hy i32)
+    (local $len i32)
+    (local $last_addr i32)
+    (local $occ i32)
+    (local $vis i32)
+    (local $los i32)
+
+    (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+    (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+    (local.set $hx (i32.load (global.get $HDR_HOVER_X)))
+    (local.set $hy (i32.load (global.get $HDR_HOVER_Y)))
+
+    (i32.store (global.get $HDR_HOVER_ENTITY) (i32.const -1))
+    (i32.store (global.get $HDR_HOVER_LOS) (i32.const 0))
+    (i32.store (global.get $HDR_HOVER_HIT_CHANCE) (i32.const 0))
+
+    (if (i32.eqz (call $world_in_bounds (local.get $hx) (local.get $hy)))
+      (then
+        (i32.store (global.get $HDR_PREVIEW_LEN) (i32.const 0))
+        (i32.store (global.get $HDR_PREVIEW_COST) (i32.const 0))
+        (i32.store (global.get $HDR_PREVIEW_REACHABLE) (i32.const 0))
+        (return)
+      )
+    )
+
+    ;; LOS & hit chance check for targeting preview
+    (local.set $los (call $los_clear (local.get $px) (local.get $py) (local.get $hx) (local.get $hy)))
+    (i32.store (global.get $HDR_HOVER_LOS) (local.get $los))
+    (if (local.get $los)
+      (then
+        (i32.store
+          (global.get $HDR_HOVER_HIT_CHANCE)
+          (call $calc_player_hit_chance (local.get $px) (local.get $py) (local.get $hx) (local.get $hy))
+        )
+      )
+    )
+
+    ;; Expose entity at hovered tile ONLY if that tile is VIS_VISIBLE
+    (local.set $vis (call $world_tile_vis (local.get $hx) (local.get $hy)))
+    (if (i32.eq (local.get $vis) (global.get $VIS_VISIBLE))
+      (then
+        (local.set $occ (call $world_tile_occupant (local.get $hx) (local.get $hy)))
+        (if (i32.and (i32.gt_s (local.get $occ) (i32.const 0)) (call $ent_is_alive (local.get $occ)))
+          (then (i32.store (global.get $HDR_HOVER_ENTITY) (local.get $occ)))
+        )
+      )
+    )
+
+    ;; Compute A* preview path (returns -1 if blocked/occupied/unseen)
+    (local.set $len
+      (call $astar_find_path
+        (local.get $px) (local.get $py)
+        (local.get $hx) (local.get $hy)
+        (global.get $PREVIEW_PATH_BASE)
+      )
+    )
+
+    (if (i32.lt_s (local.get $len) (i32.const 0))
+      (then
+        (i32.store (global.get $HDR_PREVIEW_LEN) (i32.const 0))
+        (i32.store (global.get $HDR_PREVIEW_COST) (i32.const 0))
+        (i32.store (global.get $HDR_PREVIEW_REACHABLE) (i32.const 0))
+      )
+      (else
+        (i32.store (global.get $HDR_PREVIEW_LEN) (local.get $len))
+        (i32.store (global.get $HDR_PREVIEW_REACHABLE) (i32.const 1))
+        (if (i32.gt_s (local.get $len) (i32.const 0))
+          (then
+            (local.set $last_addr
+              (i32.add
+                (global.get $PREVIEW_PATH_BASE)
+                (i32.mul (i32.sub (local.get $len) (i32.const 1)) (global.get $PATH_STEP_STRIDE))
+              )
+            )
+            (i32.store
+              (global.get $HDR_PREVIEW_COST)
+              (i32.load16_s (i32.add (local.get $last_addr) (global.get $PSTEP_OFF_CUM_COST)))
+            )
+          )
+          (else
+            (i32.store (global.get $HDR_PREVIEW_COST) (i32.const 0))
+          )
+        )
+      )
+    )
+  )
+
+  ;; Advance world_tick by `delta`, run dynamic NPC timeline, and refresh FOV (with danger interrupts).
+  (func $advance_world_time (param $delta i32)
+    (local $new_tick i32)
+    (if (i32.gt_s (local.get $delta) (i32.const 0))
+      (then
+        (local.set $new_tick (i32.add (i32.load (global.get $HDR_WORLD_TICK)) (local.get $delta)))
+        (i32.store (global.get $HDR_WORLD_TICK) (local.get $new_tick))
+        (call $turn_advance_npcs (local.get $new_tick))
+      )
+    )
+    (drop (call $fov_recompute (i32.const 1)))
+  )
+
+  ;; End current turn: flush unused AP to world_tick (advancing dynamic NPCs!),
+  ;; increment HDR_TURN_NUMBER, refill AP, and emit EVT_TURN_ENDED.
+  (func $end_turn_internal (param $keep_active_path i32)
+    (local $rem_ap i32)
+    (local.set $rem_ap (i32.load (global.get $HDR_PLAYER_AP)))
+
+    (if (i32.eqz (local.get $keep_active_path))
+      (then
+        (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (i32.const 0))
+        (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
+      )
+    )
+
+    (if (i32.gt_s (local.get $rem_ap) (i32.const 0))
+      (then (call $advance_world_time (local.get $rem_ap)))
+    )
+
+    (if (i32.eq (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER))
+      (then (return))
+    )
+
+    (i32.store (global.get $HDR_TURN_NUMBER) (i32.add (i32.load (global.get $HDR_TURN_NUMBER)) (i32.const 1)))
+    (i32.store (global.get $HDR_PLAYER_AP)   (i32.load (global.get $HDR_PLAYER_MAX_AP)))
+
+    (call $push_event
+      (global.get $EVT_TURN_ENDED)
+      (i32.load (global.get $HDR_PLAYER_ID))
+      (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
+      (i32.load (global.get $HDR_TURN_NUMBER)) (i32.load (global.get $HDR_PLAYER_AP))
+      (local.get $rem_ap) (i32.const 0)
+    )
+    (call $set_dirty
+      (i32.or
+        (global.get $DIRTY_RENDER)
+        (i32.or (global.get $DIRTY_HEADER)
+          (i32.or (global.get $DIRTY_LOG) (global.get $DIRTY_PATH)))
+      )
+    )
+  )
+
+  ;; Ensure player has at least `cost` AP; auto-ends turn if needed.
+  ;; Returns 1 if affordable (and player still alive), else 0.
+  (func $ensure_player_ap (param $cost i32) (param $keep_path i32) (result i32)
+    (if (i32.lt_s (i32.load (global.get $HDR_PLAYER_AP)) (local.get $cost))
+      (then (call $end_turn_internal (local.get $keep_path)))
+    )
+    (if (i32.eq (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER))
+      (then (return (i32.const 0)))
+    )
+    (i32.ge_s (i32.load (global.get $HDR_PLAYER_AP)) (local.get $cost))
+  )
+
+  ;; Deduct `cost` AP, advance dynamic world time (NPCs act & FOV refreshes), and auto-end turn if AP hits 0.
+  (func $spend_player_ap (param $cost i32) (param $keep_path i32)
+    (local $ap i32)
+    (local.set $ap (i32.sub (i32.load (global.get $HDR_PLAYER_AP)) (local.get $cost)))
+    (if (i32.lt_s (local.get $ap) (i32.const 0))
+      (then (local.set $ap (i32.const 0)))
+    )
+    (i32.store (global.get $HDR_PLAYER_AP) (local.get $ap))
+    (call $advance_world_time (local.get $cost))
+
+    (if (i32.and
+          (i32.le_s (i32.load (global.get $HDR_PLAYER_AP)) (i32.const 0))
+          (i32.ne (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER)))
+      (then (call $end_turn_internal (local.get $keep_path)))
+    )
+  )
+
+  ;; Attempt ONE tile step along ACTIVE_PATH with auto-turn rollover and danger interrupt handling.
+  (func $advance_one_path_step (result i32)
+    (local $idx i32)
+    (local $len i32)
+    (local $addr i32)
+    (local $nx i32)
+    (local $ny i32)
+    (local $cost i32)
+    (local $px i32)
+    (local $py i32)
+
+    (if (i32.eq (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER))
+      (then (return (i32.const 0)))
+    )
+
+    (local.set $idx (i32.load (global.get $HDR_ACTIVE_PATH_IDX)))
+    (local.set $len (i32.load (global.get $HDR_ACTIVE_PATH_LEN)))
+    (if (i32.ge_s (local.get $idx) (local.get $len))
+      (then
+        (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (i32.const 0))
+        (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
+        (return (i32.const 0))
+      )
+    )
+
+    (local.set $addr
+      (i32.add (global.get $ACTIVE_PATH_BASE) (i32.mul (local.get $idx) (global.get $PATH_STEP_STRIDE)))
+    )
+    (local.set $nx   (i32.load16_s (i32.add (local.get $addr) (global.get $PSTEP_OFF_X))))
+    (local.set $ny   (i32.load16_s (i32.add (local.get $addr) (global.get $PSTEP_OFF_Y))))
+    (local.set $cost (i32.load16_s (i32.add (local.get $addr) (global.get $PSTEP_OFF_STEP_COST))))
+
+    ;; Ensure enough AP (may auto-end turn & let NPCs act, which could interrupt ACTIVE_PATH!)
+    (if (i32.eqz (call $ensure_player_ap (local.get $cost) (i32.const 1)))
+      (then (return (i32.const 0)))
+    )
+    ;; Re-check if danger/attack during turn rollover cancelled ACTIVE_PATH
+    (if (i32.ge_s (i32.load (global.get $HDR_ACTIVE_PATH_IDX)) (i32.load (global.get $HDR_ACTIVE_PATH_LEN)))
+      (then (return (i32.const 0)))
+    )
+
+    (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+    (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+
+    ;; Re-validate passability & occupancy right before stepping
+    (if (i32.eqz (call $world_is_tile_free (local.get $nx) (local.get $ny)))
+      (then
+        (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (i32.const 0))
+        (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
+        (call $push_event
+          (global.get $EVT_PATH_BLOCKED)
+          (i32.load (global.get $HDR_PLAYER_ID))
+          (local.get $px) (local.get $py)
+          (local.get $nx) (local.get $ny)
+          (i32.const 0) (i32.const 0)
+        )
+        (call $set_dirty (i32.or (global.get $DIRTY_HEADER) (global.get $DIRTY_LOG)))
+        (return (i32.const 0))
+      )
+    )
+
+    ;; Commit player move
+    (call $ecs_move_entity (i32.load (global.get $HDR_PLAYER_ID)) (local.get $nx) (local.get $ny))
+    (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.add (local.get $idx) (i32.const 1)))
+    (if (i32.ge_s (i32.add (local.get $idx) (i32.const 1)) (local.get $len))
+      (then
+        (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (i32.const 0))
+        (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
+      )
+    )
+
+    (call $push_event
+      (global.get $EVT_ENTITY_MOVED)
+      (i32.load (global.get $HDR_PLAYER_ID))
+      (local.get $px) (local.get $py)
+      (local.get $nx) (local.get $ny)
+      (local.get $cost)
+      (i32.sub (i32.load (global.get $HDR_PLAYER_AP)) (local.get $cost))
+    )
+
+    ;; Advance dynamic timeline (NPCs act, FOV updates & may interrupt remaining path)
+    (call $spend_player_ap (local.get $cost) (i32.const 1))
+    (i32.const 1)
+  )
+
+  ;; Execute player melee attack on adjacent hostile at (tx, ty).
+  (func $cmd_player_melee (param $tx i32) (param $ty i32) (result i32)
+    (local $px i32)
+    (local $py i32)
+    (local $target_id i32)
+
+    (if (i32.eqz (call $ensure_player_ap (global.get $COST_MELEE_AP) (i32.const 0)))
+      (then (return (i32.const 0)))
+    )
+
+    (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+    (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+    (if (i32.gt_s (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)) (i32.const 1))
+      (then (return (i32.const 0)))
+    )
+
+    (local.set $target_id (call $world_tile_occupant (local.get $tx) (local.get $ty)))
+    (if (i32.or (i32.le_s (local.get $target_id) (i32.const 1)) (i32.eqz (call $ent_is_alive (local.get $target_id))))
+      (then (return (i32.const 0)))
+    )
+
+    (call $resolve_melee (i32.load (global.get $HDR_PLAYER_ID)) (local.get $target_id) (i32.const 90))
+    (call $spend_player_ap (global.get $COST_MELEE_AP) (i32.const 0))
+    (i32.const 1)
+  )
+
+  ;; Execute player ranged shot toward (tx, ty) if within range and clear LOS.
+  (func $cmd_player_shoot (param $tx i32) (param $ty i32) (result i32)
+    (local $px i32)
+    (local $py i32)
+    (local $dist i32)
+    (local $hit i32)
+
+    (if (i32.eqz (call $ensure_player_ap (global.get $COST_RANGED_AP) (i32.const 0)))
+      (then (return (i32.const 0)))
+    )
+
+    (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+    (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+    (local.set $dist (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)))
+    (if (i32.or (i32.eqz (local.get $dist)) (i32.gt_s (local.get $dist) (global.get $RANGED_MAX_RANGE)))
+      (then (return (i32.const 0)))
+    )
+    (if (i32.eqz (call $los_clear (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)))
+      (then (return (i32.const 0)))
+    )
+
+    (local.set $hit (call $calc_player_hit_chance (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)))
+    (call $resolve_ranged_shot (i32.load (global.get $HDR_PLAYER_ID)) (local.get $tx) (local.get $ty) (local.get $hit))
+    (call $spend_player_ap (global.get $COST_RANGED_AP) (i32.const 0))
+    (i32.const 1)
+  )
+
+  ;; Initialize simulation state, 64x64 chunked world, player, initial hostiles, and initial FOV.
+  (func $init (export "init") (param $seed i32)
+    (memory.fill (global.get $HEADER_BASE)       (i32.const 0) (global.get $HEADER_SIZE))
+    (memory.fill (global.get $CMD_BASE)          (i32.const 0) (global.get $CMD_SIZE))
+    (memory.fill (global.get $EVENT_BASE)        (i32.const 0) (global.get $EVENT_SIZE))
+    (memory.fill (global.get $PREVIEW_PATH_BASE) (i32.const 0) (global.get $PREVIEW_PATH_SIZE))
+    (memory.fill (global.get $ACTIVE_PATH_BASE)  (i32.const 0) (global.get $ACTIVE_PATH_SIZE))
+    (call $ecs_reset)
+
+    (i32.store (global.get $HDR_MAGIC)          (global.get $ABI_MAGIC))
+    (i32.store (global.get $HDR_VERSION)        (global.get $ABI_VERSION))
+    (i32.store (global.get $HDR_WORLD_TICK)     (i32.const 0))
+    (i32.store (global.get $HDR_RNG_STATE)
+      (select (i32.const 1337) (local.get $seed) (i32.eqz (local.get $seed)))
+    )
+    (i32.store (global.get $HDR_PLAYER_ID)      (i32.const 1))
+    (i32.store (global.get $HDR_TURN_STATE)     (global.get $TURN_WAITING_FOR_PLAYER))
+    (i32.store (global.get $HDR_TURN_NUMBER)    (i32.const 1))
+    (i32.store (global.get $HDR_PLAYER_MAX_AP)  (global.get $DEFAULT_MAX_AP))
+    (i32.store (global.get $HDR_PLAYER_AP)      (global.get $DEFAULT_MAX_AP))
+    (i32.store (global.get $HDR_PLAYER_SPEED)   (global.get $DEFAULT_SPEED))
+    (i32.store (global.get $HDR_PLAYER_HP)      (global.get $PLAYER_DEFAULT_HP))
+    (i32.store (global.get $HDR_PLAYER_MAX_HP)  (global.get $PLAYER_DEFAULT_HP))
+    (i32.store (global.get $HDR_PLAYER_X)       (i32.const 32))
+    (i32.store (global.get $HDR_PLAYER_Y)       (i32.const 32))
+    (i32.store (global.get $HDR_HOVER_X)        (i32.const -1))
+    (i32.store (global.get $HDR_HOVER_Y)        (i32.const -1))
+    (i32.store (global.get $HDR_HOVER_ENTITY)   (i32.const -1))
+
+    (call $world_generate_test_map)
+
+    ;; Spawn player into slot 1 at (32, 32)
+    (drop
+      (call $ecs_spawn
+        (i32.const 1) (i32.const 32) (i32.const 32)
+        (global.get $KIND_PLAYER) (global.get $FACTION_PLAYER) (global.get $EFLAG_PLAYER)
+        (global.get $PLAYER_DEFAULT_HP) (global.get $DEFAULT_SPEED) (i32.const 20)
+      )
+    )
+    (call $ecs_spawn_initial_enemies)
+
+    ;; Initial Fog of War pass (no danger interrupts on turn 1 spawn)
+    (drop (call $fov_recompute (i32.const 0)))
+    (call $pack_world_scene)
+    (call $set_dirty (global.get $DIRTY_ALL))
+  )
+
+  ;; Update hovered tile and recompute live A* preview path + target inspection (read-only).
+  (func $set_hover (export "set_hover") (param $tx i32) (param $ty i32)
+    (if
+      (i32.or
+        (i32.ne (local.get $tx) (i32.load (global.get $HDR_HOVER_X)))
+        (i32.ne (local.get $ty) (i32.load (global.get $HDR_HOVER_Y)))
+      )
+      (then
+        (i32.store (global.get $HDR_HOVER_X) (local.get $tx))
+        (i32.store (global.get $HDR_HOVER_Y) (local.get $ty))
+        (call $recompute_hover_info)
+        (call $pack_world_scene)
+        (call $set_dirty
+          (i32.or
+            (global.get $DIRTY_RENDER)
+            (i32.or (global.get $DIRTY_HEADER) (global.get $DIRTY_PATH))
+          )
+        )
+      )
+    )
+  )
+
+  ;; Consume queued commands from JS, execute simulation step, emit events & repack render buffer.
+  (func $step (export "step") (result i32)
+    (local $i i32)
+    (local $cmd_count i32)
+    (local $addr i32)
+    (local $type i32)
+    (local $arg0 i32)
+    (local $arg1 i32)
+    (local $px i32)
+    (local $py i32)
+    (local $plen i32)
+    (local $rem_ap i32)
+    (local $occ i32)
+    (local $dist i32)
+    (local $need_repack i32)
+
+    (i32.store (global.get $HDR_EVENT_COUNT) (i32.const 0))
+
+    (local.set $cmd_count (i32.load (global.get $HDR_CMD_COUNT)))
+    (if (i32.gt_u (local.get $cmd_count) (global.get $CMD_MAX))
+      (then (local.set $cmd_count (global.get $CMD_MAX)))
+    )
+
+    (local.set $i (i32.const 0))
+    (block $break_cmd
+      (loop $loop_cmd
+        (br_if $break_cmd (i32.ge_u (local.get $i) (local.get $cmd_count)))
+
+        (local.set $addr
+          (i32.add (global.get $CMD_BASE) (i32.mul (local.get $i) (global.get $CMD_STRIDE)))
+        )
+        (local.set $type (i32.load (i32.add (local.get $addr) (global.get $CMD_OFF_TYPE))))
+        (local.set $arg0 (i32.load (i32.add (local.get $addr) (global.get $CMD_OFF_ARG0))))
+        (local.set $arg1 (i32.load (i32.add (local.get $addr) (global.get $CMD_OFF_ARG1))))
+
+        ;; CMD_PING
+        (if (i32.eq (local.get $type) (global.get $CMD_PING))
+          (then
+            (call $log_i32 (i32.const 1) (local.get $arg0))
+            (call $push_event
+              (global.get $EVT_PONG) (i32.const 0)
+              (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0)
+              (local.get $arg0) (i32.const 0)
+            )
+            (call $set_dirty (i32.or (global.get $DIRTY_HEADER) (global.get $DIRTY_LOG)))
+          )
+        )
+
+        ;; Ignore gameplay actions if dead
+        (if (i32.ne (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER))
+          (then
+            ;; CMD_CLICK_TILE: smart context action (melee adjacent enemy, shoot visible enemy in range, else walk!)
+            (if (i32.eq (local.get $type) (global.get $CMD_CLICK_TILE))
+              (then
+                (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+                (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+                (local.set $occ (call $world_tile_occupant (local.get $arg0) (local.get $arg1)))
+
+                (if (i32.and
+                      (i32.gt_s (local.get $occ) (i32.const 1))
+                      (i32.eq (call $world_tile_vis (local.get $arg0) (local.get $arg1)) (global.get $VIS_VISIBLE)))
+                  (then
+                    (local.set $dist (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $arg0) (local.get $arg1)))
+                    (if (i32.le_s (local.get $dist) (i32.const 1))
+                      (then
+                        (if (call $cmd_player_melee (local.get $arg0) (local.get $arg1))
+                          (then (local.set $need_repack (i32.const 1)))
+                        )
+                      )
+                      (else
+                        (if (call $cmd_player_shoot (local.get $arg0) (local.get $arg1))
+                          (then (local.set $need_repack (i32.const 1)))
+                        )
+                      )
+                    )
+                  )
+                  (else
+                    ;; Standard A* click-to-move
+                    (local.set $plen
+                      (call $astar_find_path
+                        (local.get $px) (local.get $py)
+                        (local.get $arg0) (local.get $arg1)
+                        (global.get $ACTIVE_PATH_BASE)
+                      )
+                    )
+                    (if (i32.gt_s (local.get $plen) (i32.const 0))
+                      (then
+                        (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (local.get $plen))
+                        (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
+                        (if (call $advance_one_path_step)
+                          (then (local.set $need_repack (i32.const 1)))
+                        )
+                      )
+                      (else
+                        (if (i32.lt_s (local.get $plen) (i32.const 0))
+                          (then
+                            (call $push_event
+                              (global.get $EVT_PATH_BLOCKED)
+                              (i32.load (global.get $HDR_PLAYER_ID))
+                              (local.get $px) (local.get $py)
+                              (local.get $arg0) (local.get $arg1)
+                              (i32.const 0) (i32.const 0)
+                            )
+                            (call $set_dirty (i32.or (global.get $DIRTY_HEADER) (global.get $DIRTY_LOG)))
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+
+            ;; CMD_SHOOT_TILE: explicit ranged attack at any tile in range & LOS
+            (if (i32.eq (local.get $type) (global.get $CMD_SHOOT_TILE))
+              (then
+                (if (call $cmd_player_shoot (local.get $arg0) (local.get $arg1))
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+
+            ;; CMD_MELEE_TILE: explicit melee attack
+            (if (i32.eq (local.get $type) (global.get $CMD_MELEE_TILE))
+              (then
+                (if (call $cmd_player_melee (local.get $arg0) (local.get $arg1))
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+
+            ;; CMD_STEP_PATH: continue walking along committed ACTIVE_PATH
+            (if (i32.eq (local.get $type) (global.get $CMD_STEP_PATH))
+              (then
+                (if (call $advance_one_path_step)
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+
+            ;; CMD_CANCEL_PATH
+            (if (i32.eq (local.get $type) (global.get $CMD_CANCEL_PATH))
+              (then
+                (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (i32.const 0))
+                (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
+                (call $set_dirty (global.get $DIRTY_HEADER))
+              )
+            )
+
+            ;; CMD_WAIT: spend up to 100 AP waiting (advances dynamic NPCs!)
+            (if (i32.eq (local.get $type) (global.get $CMD_WAIT))
+              (then
+                (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+                (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+                (local.set $rem_ap (i32.load (global.get $HDR_PLAYER_AP)))
+                (if (i32.gt_s (local.get $rem_ap) (i32.const 100))
+                  (then
+                    (call $push_event
+                      (global.get $EVT_WAITED) (i32.load (global.get $HDR_PLAYER_ID))
+                      (local.get $px) (local.get $py) (local.get $px) (local.get $py)
+                      (i32.const 100) (i32.sub (local.get $rem_ap) (i32.const 100))
+                    )
+                    (call $spend_player_ap (i32.const 100) (i32.const 0))
+                  )
+                  (else
+                    (call $push_event
+                      (global.get $EVT_WAITED) (i32.load (global.get $HDR_PLAYER_ID))
+                      (local.get $px) (local.get $py) (local.get $px) (local.get $py)
+                      (local.get $rem_ap) (i32.const 0)
+                    )
+                    (call $end_turn_internal (i32.const 0))
+                  )
+                )
+                (local.set $need_repack (i32.const 1))
+              )
+            )
+
+            ;; CMD_END_TURN
+            (if (i32.eq (local.get $type) (global.get $CMD_END_TURN))
+              (then
+                (call $end_turn_internal (i32.const 0))
+                (local.set $need_repack (i32.const 1))
+              )
+            )
+          )
+        )
+
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $loop_cmd)
+      )
+    )
+
+    (i32.store (global.get $HDR_CMD_COUNT) (i32.const 0))
+    (i32.store (global.get $HDR_STEP_COUNT) (i32.add (i32.load (global.get $HDR_STEP_COUNT)) (i32.const 1)))
+
+    (if (local.get $need_repack)
+      (then
+        (call $recompute_hover_info)
+        (call $pack_world_scene)
+        (call $set_dirty
+          (i32.or (global.get $DIRTY_RENDER)
+            (i32.or (global.get $DIRTY_HEADER)
+              (i32.or (global.get $DIRTY_VITALS) (global.get $DIRTY_PATH))))
+        )
+      )
+    )
+
+    (i32.load (global.get $HDR_TURN_STATE))
+  )
+
+  ;; Convenience scalar getters
+  (func $get_world_tick (export "get_world_tick") (result i32)
+    (i32.load (global.get $HDR_WORLD_TICK))
+  )
+
+  (func $get_render_count (export "get_render_count") (result i32)
+    (i32.load (global.get $HDR_RENDER_COUNT))
+  )
+
+  (func $get_preview_len (export "get_preview_len") (result i32)
+    (i32.load (global.get $HDR_PREVIEW_LEN))
+  )
+
+  (func $get_preview_cost (export "get_preview_cost") (result i32)
+    (i32.load (global.get $HDR_PREVIEW_COST))
+  )

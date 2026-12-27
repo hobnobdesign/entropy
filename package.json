@@ -1,0 +1,13 @@
+{
+  "name": "entropy",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "2.5D isometric turn-based survival RPG in WAT + WebGL2 + Vanilla JS",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test tests/sim.test.mjs",
+    "dev": "node tools/dev_server.mjs",
+    "check": "node tools/build.mjs && node --test tests/sim.test.mjs"
+  }
+}
