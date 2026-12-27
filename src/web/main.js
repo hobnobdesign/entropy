@@ -1,9 +1,11 @@
 import { LAYOUT } from "./generated_layout.js";
 import { WasmBridge } from "./wasm_bridge.js";
 import { IsoRenderer } from "./renderer.js";
+import { DrawerUI } from "./ui.js";
 
 const dom = {
   canvas:          document.getElementById("gl-canvas"),
+  hitVignette:     document.getElementById("hit-vignette"),
   fxLayer:         document.getElementById("fx-layer"),
   hpText:          document.getElementById("stat-hp"),
   hpFill:          document.getElementById("hp-bar-fill"),
@@ -11,17 +13,26 @@ const dom = {
   apText:          document.getElementById("stat-ap"),
   apFill:          document.getElementById("ap-bar-fill"),
   apPreview:       document.getElementById("ap-bar-preview"),
-  tick:            document.getElementById("stat-tick"),
+  carryText:       document.getElementById("stat-carry"),
   kills:           document.getElementById("stat-kills"),
   path:            document.getElementById("stat-path"),
   cursorBadge:     document.getElementById("cursor-badge"),
   gameoverBanner:  document.getElementById("gameover-banner"),
   gameoverSummary: document.getElementById("gameover-summary"),
   logList:         document.getElementById("log-list"),
+  drawer:          document.getElementById("side-drawer"),
+  drawerTitle:     document.getElementById("drawer-title"),
+  drawerBody:      document.getElementById("drawer-body"),
+  btnDrawerClose:  document.getElementById("btn-drawer-close"),
+  proximityPanel:  document.getElementById("proximity-panel"),
+  proximityTitle:  document.getElementById("proximity-title"),
+  proximityBody:   document.getElementById("proximity-body"),
+  btnTakeAll:      document.getElementById("btn-take-all"),
+  btnPickup:       document.getElementById("btn-pickup"),
+  btnInv:          document.getElementById("btn-inv"),
+  btnCraft:        document.getElementById("btn-craft"),
   btnShoot:        document.getElementById("btn-shoot"),
-  btnWait:         document.getElementById("btn-wait"),
   btnEndTurn:      document.getElementById("btn-end-turn"),
-  btnCenter:       document.getElementById("btn-center"),
   btnRestart:      document.getElementById("btn-restart"),
   btnGoRestart:    document.getElementById("btn-gameover-restart"),
 };
@@ -31,6 +42,14 @@ const KIND_NAMES = {
   [LAYOUT.KIND_SCAVENGER]: "Scavenger",
   [LAYOUT.KIND_SCOUT]:     "Raider Scout",
   [LAYOUT.KIND_BRUTE]:     "Brute",
+};
+
+const TERRAIN_NAMES = {
+  [LAYOUT.TERRAIN_GRASS]:       "Grass",
+  [LAYOUT.TERRAIN_DIRT_ROAD]:   "Dirt Road",
+  [LAYOUT.TERRAIN_MUD]:         "Mud",
+  [LAYOUT.TERRAIN_STONE_FLOOR]: "Stone",
+  [LAYOUT.TERRAIN_WATER]:       "Water",
 };
 
 const MAX_LOG_ITEMS = 45;
@@ -51,33 +70,100 @@ function appendLog(tick, text, className = "") {
   }
 }
 
+/**
+ * Simulate exact turn count & steps-this-turn over A* path steps,
+ * accounting for per-tile terrain/diagonal AP costs and turn rollover.
+ */
+function simulatePathTurns(steps, currentAp, maxAp) {
+  if (!steps.length) return { turns: 0, stepsThisTurn: 0 };
+  let rem = currentAp;
+  let turns = 1;
+  let stepsThisTurn = 0;
+  for (const s of steps) {
+    if (rem < s.stepCost) {
+      turns++;
+      rem = maxAp;
+    }
+    rem -= s.stepCost;
+    if (turns === 1) stepsThisTurn++;
+  }
+  return { turns, stepsThisTurn };
+}
+
 async function boot() {
-  const bridge = await WasmBridge.load("/build/game.wasm");
+  const [bridge, itemsJson, recipesJson] = await Promise.all([
+    WasmBridge.load("/build/game.wasm"),
+    fetch("/data/items.json", { cache: "no-store" }).then((r) => r.json()),
+    fetch("/data/recipes.json", { cache: "no-store" }).then((r) => r.json()),
+  ]);
+
+  const itemMap = new Map(itemsJson.map((it) => [it.id, it]));
+  bridge.packGameData(itemsJson, recipesJson);
+
   const renderer = new IsoRenderer(dom.canvas);
 
   let runSeed = 1337;
   let shootMode = false;
+  let isAimingVisual = false;
   let pendingClick = null;
   let mouseOnCanvas = false;
   let lastPreview = { len: 0, totalCost: 0, reachable: false, steps: [] };
+  let popupCounter = 0;
 
-  // Active smooth walk tweens keyed by entity_id (player = 1, NPCs >= 2)
   const entityTweens = new Map();
-  // Active visual combat tracers / slashes: { x0, y0, x1, y1, r, g, b, age, dur }
   const activeTracers = [];
-
+  const activePopups = [];
   const playerVis = { x: 32, y: 32 };
 
-  function spawnFloatText(tx, ty, text, className) {
-    const pos = renderer.tileToScreen(tx, ty);
+  function spawnPopup(wx, wy, text, className, duration = 1.35) {
     const el = document.createElement("div");
     el.className = `float-text ${className}`;
     el.textContent = text;
-    el.style.left = `${pos.x}px`;
-    el.style.top = `${pos.y - 26 * renderer.camera.zoom}px`;
     dom.fxLayer.appendChild(el);
-    el.addEventListener("animationend", () => el.remove(), { once: true });
+    const spreadX = ((popupCounter++ % 3) - 1) * 26;
+    activePopups.push({ wx, wy, el, age: 0, dur: duration, spreadX });
   }
+
+  function flashDamageVignette() {
+    dom.hitVignette.classList.add("flash");
+    setTimeout(() => dom.hitVignette.classList.remove("flash"), 240);
+  }
+
+  function updatePopups(dt) {
+    for (let i = activePopups.length - 1; i >= 0; i--) {
+      const p = activePopups[i];
+      p.age += dt;
+      if (p.age >= p.dur) {
+        p.el.remove();
+        activePopups.splice(i, 1);
+        continue;
+      }
+      const u = p.age / p.dur;
+      const screen = renderer.tileToScreen(p.wx, p.wy);
+      // Punchy pop-in -> crisp readable apex hold -> smooth fade
+      const scale = u < 0.14 ? 0.72 + (u / 0.14) * 0.48 : 1.20 - Math.min(0.20, (u - 0.14) * 0.40);
+      const riseEase = 1 - Math.pow(1 - Math.min(1, u * 1.35), 2);
+      const risePx = (32 + riseEase * 48) * Math.max(0.9, renderer.camera.zoom * 0.85);
+      const driftX = p.spreadX * Math.min(1, u * 2.5);
+      const opacity = u < 0.74 ? 1.0 : Math.max(0, 1.0 - (u - 0.74) / 0.26);
+
+      p.el.style.transform = `translate(${(screen.x + driftX).toFixed(1)}px, ${(screen.y - risePx).toFixed(1)}px) translate(-50%, -100%) scale(${scale.toFixed(2)})`;
+      p.el.style.opacity = opacity.toFixed(2);
+    }
+  }
+
+  const drawerUI = new DrawerUI(dom, itemMap, recipesJson, (action, id) => {
+    if (action === "pickup") bridge.queueCommand(LAYOUT.CMD_PICKUP_ITEM, id);
+    else if (action === "pickup_all") bridge.queueCommand(LAYOUT.CMD_PICKUP_ALL);
+    else if (action === "drop") bridge.queueCommand(LAYOUT.CMD_DROP_ITEM, id);
+    else if (action === "equip") bridge.queueCommand(LAYOUT.CMD_EQUIP_ITEM, id);
+    else if (action === "use") bridge.queueCommand(LAYOUT.CMD_USE_ITEM, id);
+    else if (action === "stash") bridge.queueCommand(LAYOUT.CMD_STASH_ITEM, id);
+    else if (action === "craft") bridge.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, id);
+    else return;
+    bridge.step();
+    handleEvents();
+  });
 
   function setShootMode(enabled) {
     shootMode = enabled;
@@ -90,6 +176,8 @@ async function boot() {
     bridge.init(runSeed);
     entityTweens.clear();
     activeTracers.length = 0;
+    for (const p of activePopups) p.el.remove();
+    activePopups.length = 0;
     pendingClick = null;
     setShootMode(false);
     dom.gameoverBanner.classList.add("hidden");
@@ -101,12 +189,28 @@ async function boot() {
     playerVis.y = py;
     renderer.centerOnTile(px, py);
 
-    appendLog(0, "Fog of War active. Hostiles prowl the ruins—click enemies to fight, or press F to aim.");
+    appendLog(0, "Explore the ruins: Road 75 AP · Grass 105 AP · Mud 180 AP. Loot fallen bodies (G), Inventory (I), Craft (B).");
     syncDirtyState();
   }
 
+  function getActiveCombatAp() {
+    const eqMelee = bridge.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM);
+    const eqRanged = bridge.readHdr(LAYOUT.HDR_EQ_RANGED_ITEM);
+    const items = bridge.readAllItems();
+    const mItem = items.find((i) => i.id === eqMelee);
+    const rItem = items.find((i) => i.id === eqRanged);
+    const mDef = mItem ? itemMap.get(mItem.defId) : null;
+    const rDef = rItem ? itemMap.get(rItem.defId) : null;
+    return {
+      meleeAp: mDef?.apCost || LAYOUT.COST_MELEE_AP,
+      rangedAp: rDef?.apCost || LAYOUT.COST_RANGED_AP,
+      rangedRange: rDef?.range || LAYOUT.RANGED_MAX_RANGE,
+    };
+  }
+
   function buildOverlayLines() {
-    const segs = [];
+    const groundSegs = [];
+    const aerialSegs = [];
     const ap = bridge.readHdr(LAYOUT.HDR_PLAYER_AP);
     const hx = bridge.readHdr(LAYOUT.HDR_HOVER_X);
     const hy = bridge.readHdr(LAYOUT.HDR_HOVER_Y);
@@ -115,66 +219,64 @@ async function boot() {
     const hitChance = bridge.readHdr(LAYOUT.HDR_HOVER_HIT_CHANCE);
     const inBounds = hx >= 0 && hx < LAYOUT.WORLD_W && hy >= 0 && hy < LAYOUT.WORLD_H;
 
-    // 1. Targeting laser line (in Shoot Mode, OR when hovering a visible hostile!)
-    const aiming = inBounds && (shootMode || hoverEntId > 1);
-    if (aiming) {
-      const dist = Math.max(
-        Math.abs(hx - bridge.readHdr(LAYOUT.HDR_PLAYER_X)),
-        Math.abs(hy - bridge.readHdr(LAYOUT.HDR_PLAYER_Y))
-      );
-      const validShot = hasLos && dist > 0 && dist <= LAYOUT.RANGED_MAX_RANGE;
-      segs.push({
-        x0: playerVis.x,
-        y0: playerVis.y,
-        x1: hx,
-        y1: hy,
+    const dist = Math.max(
+      Math.abs(hx - bridge.readHdr(LAYOUT.HDR_PLAYER_X)),
+      Math.abs(hy - bridge.readHdr(LAYOUT.HDR_PLAYER_Y))
+    );
+    const aiming = inBounds && (shootMode || (hoverEntId > 1 && dist > 1));
+    isAimingVisual = aiming;
+
+    if (inBounds && (shootMode || hoverEntId > 1)) {
+      const { rangedRange } = getActiveCombatAp();
+      const validShot = hasLos && dist > 0 && dist <= rangedRange;
+      aerialSegs.push({
+        x0: playerVis.x, y0: playerVis.y, x1: hx, y1: hy,
         r: validShot ? 1.0 : 0.92,
         g: validShot ? (hitChance >= 70 ? 0.42 : 0.65) : 0.18,
         b: validShot ? 0.30 : 0.22,
-        a: validShot ? 0.88 : 0.45,
+        a: validShot ? 0.78 : 0.38,
       });
     } else if (lastPreview.len > 0) {
-      // 2. Normal A* hover path line (cyan = this turn, amber = next turns)
+      // Ground-plane world-space path trail with cumulative tile distance for marching chevrons
       let prevX = playerVis.x;
       let prevY = playerVis.y;
+      let cumDist = 0;
       for (let i = 0; i < lastPreview.steps.length; i++) {
         const s = lastPreview.steps[i];
+        const segLen = Math.hypot(s.x - prevX, s.y - prevY);
         const thisTurn = s.cumCost <= ap;
-        segs.push({
-          x0: prevX,
-          y0: prevY,
-          x1: s.x,
-          y1: s.y,
-          r: thisTurn ? 0.25 : 0.98,
-          g: thisTurn ? 0.94 : 0.62,
-          b: thisTurn ? 0.90 : 0.20,
-          a: thisTurn ? 0.92 : 0.78,
+        groundSegs.push({
+          x0: prevX, y0: prevY, x1: s.x, y1: s.y,
+          // Earthy weathered-teal for this turn; warm sandstone-amber for future turns
+          r: thisTurn ? 0.42 : 0.92,
+          g: thisTurn ? 0.88 : 0.64,
+          b: thisTurn ? 0.80 : 0.30,
+          a: thisTurn ? 0.72 : 0.56,
+          d0: cumDist,
+          d1: cumDist + segLen,
         });
+        cumDist += segLen;
         prevX = s.x;
         prevY = s.y;
       }
     }
 
-    // 3. Active projectile tracer bolts & melee slash arcs
     for (const tr of activeTracers) {
       const p = Math.min(1, tr.age / tr.dur);
       const alpha = (1 - p) * 0.98;
-      // Short streaking bolt head moving along (x0,y0) -> (x1,y1)
       const headT = Math.min(1, p * 1.45);
       const tailT = Math.max(0, headT - 0.45);
-      segs.push({
+      aerialSegs.push({
         x0: tr.x0 + (tr.x1 - tr.x0) * tailT,
         y0: tr.y0 + (tr.y1 - tr.y0) * tailT,
         x1: tr.x0 + (tr.x1 - tr.x0) * headT,
         y1: tr.y0 + (tr.y1 - tr.y0) * headT,
-        r: tr.r,
-        g: tr.g,
-        b: tr.b,
-        a: alpha,
+        r: tr.r, g: tr.g, b: tr.b, a: alpha,
       });
     }
 
-    renderer.uploadOverlayLines(segs);
+    renderer.uploadGroundPath(groundSegs);
+    renderer.uploadAerialLines(aerialSegs);
   }
 
   function syncHoverAndOverlay() {
@@ -188,6 +290,9 @@ async function boot() {
     const hoverEntId = bridge.readHdr(LAYOUT.HDR_HOVER_ENTITY);
     const hasLos = bridge.readHdr(LAYOUT.HDR_HOVER_LOS) !== 0;
     const hitChance = bridge.readHdr(LAYOUT.HDR_HOVER_HIT_CHANCE);
+    const terrainId = bridge.readHdr(LAYOUT.HDR_HOVER_TERRAIN);
+    const tileCost = bridge.readHdr(LAYOUT.HDR_HOVER_MOVE_COST);
+    const wallId = bridge.readHdr(LAYOUT.HDR_HOVER_WALL);
     const inBounds = hx >= 0 && hx < LAYOUT.WORLD_W && hy >= 0 && hy < LAYOUT.WORLD_H;
 
     buildOverlayLines();
@@ -201,39 +306,39 @@ async function boot() {
     }
 
     const dist = Math.max(Math.abs(hx - px), Math.abs(hy - py));
+    const { meleeAp, rangedAp, rangedRange } = getActiveCombatAp();
 
-    // Hostile target or explicit Shoot Mode readout
     if (hoverEntId > 1 || shootMode) {
       const ent = hoverEntId > 1 ? bridge.readEntity(hoverEntId) : null;
       const name = ent ? (KIND_NAMES[ent.kind] || "Hostile") : "Tile";
       const hpTag = ent ? ` (${ent.hp}/${ent.maxHp} HP)` : "";
 
       if (!shootMode && ent && dist <= 1) {
-        const spend = Math.min(ap, LAYOUT.COST_MELEE_AP);
+        const spend = Math.min(ap, meleeAp);
         dom.apPreview.style.left = `${((ap - spend) / Math.max(1, maxAp)) * 100}%`;
         dom.apPreview.style.width = `${(spend / Math.max(1, maxAp)) * 100}%`;
-        dom.path.textContent = `Melee ${name}${hpTag} · ${LAYOUT.COST_MELEE_AP} AP (${hitChance}%)`;
+        dom.path.textContent = `Melee ${name}${hpTag} · ${meleeAp} AP · ${hitChance}% hit`;
         dom.path.className = "blocked";
         if (mouseOnCanvas) {
-          dom.cursorBadge.textContent = `Melee ${name}${hpTag} · ${LAYOUT.COST_MELEE_AP} AP (${hitChance}%)`;
+          dom.cursorBadge.textContent = `Melee ${name}${hpTag} · ${hitChance}% hit (${meleeAp} AP)`;
           dom.cursorBadge.className = "cursor-badge combat";
         }
         return;
       }
 
-      if (hasLos && dist > 0 && dist <= LAYOUT.RANGED_MAX_RANGE) {
-        const spend = Math.min(ap, LAYOUT.COST_RANGED_AP);
+      if (hasLos && dist > 0 && dist <= rangedRange) {
+        const spend = Math.min(ap, rangedAp);
         dom.apPreview.style.left = `${((ap - spend) / Math.max(1, maxAp)) * 100}%`;
         dom.apPreview.style.width = `${(spend / Math.max(1, maxAp)) * 100}%`;
-        dom.path.textContent = `Shoot ${name}${hpTag} · ${LAYOUT.COST_RANGED_AP} AP (${hitChance}%)`;
+        dom.path.textContent = `Shoot ${name}${hpTag} · ${rangedAp} AP · ${hitChance}% hit`;
         dom.path.className = "blocked";
         if (mouseOnCanvas) {
-          dom.cursorBadge.textContent = `Shoot ${name}${hpTag} · ${LAYOUT.COST_RANGED_AP} AP (${hitChance}%)`;
+          dom.cursorBadge.textContent = `Shoot ${name}${hpTag} · ${hitChance}% hit (${rangedAp} AP)`;
           dom.cursorBadge.className = "cursor-badge combat";
         }
       } else {
         dom.apPreview.style.width = "0%";
-        const reason = dist > LAYOUT.RANGED_MAX_RANGE ? "Out of range" : (dist === 0 ? "Self" : "No LOS");
+        const reason = dist > rangedRange ? "Out of range" : (dist === 0 ? "Self" : "No LOS");
         dom.path.textContent = `${name}${hpTag} · ${reason}`;
         dom.path.className = "blocked";
         if (mouseOnCanvas) {
@@ -244,7 +349,9 @@ async function boot() {
       return;
     }
 
-    // Standard movement path preview
+    const terrainLabel = terrainId >= 0 ? (TERRAIN_NAMES[terrainId] || "") : "";
+    const terrainSuffix = terrainLabel && tileCost > 0 ? ` · ${terrainLabel} (${tileCost} AP)` : (terrainLabel ? ` · ${terrainLabel}` : "");
+
     if (lastPreview.reachable && lastPreview.len > 0 && maxAp > 0) {
       const spend = Math.min(ap, lastPreview.totalCost);
       dom.apPreview.style.left = `${((ap - spend) / maxAp) * 100}%`;
@@ -254,41 +361,49 @@ async function boot() {
     }
 
     if (!lastPreview.reachable) {
-      dom.path.textContent = "Blocked / Unseen";
+      if (wallId === LAYOUT.WALL_TREE) {
+        const msg = dist <= 1
+          ? `Pine Tree · Click to chop (${LAYOUT.COST_CHOP_AP} AP · +Wood)`
+          : `Pine Tree · Walk adjacent to chop for Wood`;
+        dom.path.textContent = msg;
+        dom.path.className = "ok";
+        if (mouseOnCanvas) {
+          dom.cursorBadge.textContent = msg;
+          dom.cursorBadge.className = "cursor-badge ok";
+        }
+        return;
+      }
+      dom.path.textContent = terrainLabel ? `Blocked (${terrainLabel})` : "Unseen / Blocked";
       dom.path.className = "blocked";
       if (mouseOnCanvas) {
-        dom.cursorBadge.textContent = "Blocked";
+        dom.cursorBadge.textContent = terrainLabel ? `Blocked · ${terrainLabel}` : "Blocked";
         dom.cursorBadge.className = "cursor-badge blocked";
       }
       return;
     }
 
     if (lastPreview.len === 0) {
-      dom.path.textContent = "Current tile";
+      dom.path.textContent = `Standing${terrainSuffix}`;
       dom.path.className = "ok";
       dom.cursorBadge.classList.add("hidden");
       return;
     }
 
-    let stepsThisTurn = 0;
-    for (const s of lastPreview.steps) {
-      if (s.cumCost <= ap) stepsThisTurn++;
-      else break;
-    }
+    const { turns, stepsThisTurn } = simulatePathTurns(lastPreview.steps, ap, maxAp);
+    const turnWord = turns === 1 ? "1 turn" : `${turns} turns`;
 
-    if (lastPreview.totalCost <= ap) {
-      dom.path.textContent = `${lastPreview.len} tiles · ${lastPreview.totalCost} AP`;
+    if (turns === 1) {
+      dom.path.textContent = `${turnWord} · ${lastPreview.totalCost} AP (${lastPreview.len}t)${terrainSuffix}`;
       dom.path.className = "ok";
       if (mouseOnCanvas) {
-        dom.cursorBadge.textContent = `${lastPreview.totalCost} AP (${lastPreview.len}t)`;
+        dom.cursorBadge.textContent = `${turnWord} · ${lastPreview.totalCost} AP${terrainSuffix}`;
         dom.cursorBadge.className = "cursor-badge ok";
       }
     } else {
-      const totalTurns = 1 + Math.ceil((lastPreview.totalCost - ap) / Math.max(1, maxAp));
-      dom.path.textContent = `${lastPreview.len} tiles · ${lastPreview.totalCost} AP (${totalTurns}T)`;
+      dom.path.textContent = `${turnWord} · ${lastPreview.totalCost} AP (${lastPreview.len}t)${terrainSuffix}`;
       dom.path.className = "multi";
       if (mouseOnCanvas) {
-        dom.cursorBadge.textContent = `${lastPreview.totalCost} AP · ${stepsThisTurn}/${lastPreview.len} this turn`;
+        dom.cursorBadge.textContent = `${turnWord} · ${lastPreview.totalCost} AP (${stepsThisTurn}/${lastPreview.len} now)${terrainSuffix}`;
         dom.cursorBadge.className = "cursor-badge multi";
       }
     }
@@ -302,15 +417,8 @@ async function boot() {
     for (const ev of events) {
       if (ev.type === LAYOUT.EVT_ENTITY_MOVED) {
         entityTweens.set(ev.actorId, {
-          fromX: ev.x0,
-          fromY: ev.y0,
-          toX: ev.x1,
-          toY: ev.y1,
-          curX: ev.x0,
-          curY: ev.y0,
-          curZ: 0.45,
-          t: 0,
-          duration: STEP_TWEEN_SEC,
+          fromX: ev.x0, fromY: ev.y0, toX: ev.x1, toY: ev.y1,
+          curX: ev.x0, curY: ev.y0, curZ: 0.45, t: 0, duration: STEP_TWEEN_SEC,
         });
         if (ev.actorId === playerId) {
           playerVis.x = ev.x0;
@@ -319,43 +427,45 @@ async function boot() {
       } else if (ev.type === LAYOUT.EVT_DANGER_SPOTTED) {
         const name = KIND_NAMES[ev.value] || "Hostile";
         pendingClick = null;
-        appendLog(tick, `DANGER! Spotted ${name} at (${ev.x0}, ${ev.y0}) — auto-walk halted.`, "warn");
-        spawnFloatText(ev.x0, ev.y0, "SPOTTED!", "alert");
+        appendLog(tick, `DANGER! Spotted ${name} at (${ev.x0}, ${ev.y0}) — walk halted.`, "warn");
+        spawnPopup(ev.x0, ev.y0, "SPOTTED!", "alert", 1.3);
       } else if (ev.type === LAYOUT.EVT_MELEE_ATTACK) {
         const isPlayer = ev.actorId === playerId;
+        const hitChance = (ev.flags >>> 16) & 0xFFFF;
         activeTracers.push({
           x0: ev.x0, y0: ev.y0, x1: ev.x1, y1: ev.y1,
-          r: isPlayer ? 0.55 : 1.0,
-          g: isPlayer ? 0.96 : 0.30,
-          b: isPlayer ? 1.0 : 0.25,
+          r: isPlayer ? 0.55 : 1.0, g: isPlayer ? 0.96 : 0.30, b: isPlayer ? 1.0 : 0.25,
           age: 0, dur: 0.14,
         });
         if (ev.value > 0) {
           if (isPlayer) {
-            appendLog(tick, `You strike hostile for ${ev.value} melee damage!`, "good");
-            spawnFloatText(ev.x1, ev.y1, `-${ev.value}`, "dmg-enemy");
+            appendLog(tick, `Melee hit for ${ev.value} dmg (${hitChance}% hit)!`, "good");
+            spawnPopup(ev.x1, ev.y1, `-${ev.value} (${hitChance}%)`, "dmg-enemy", 1.4);
           } else {
-            appendLog(tick, `Hostile strikes you for ${ev.value} damage!`, "combat");
-            spawnFloatText(ev.x1, ev.y1, `-${ev.value}`, "dmg-player");
+            appendLog(tick, `Hostile hits you for ${ev.value} dmg (${hitChance}% hit)!`, "combat");
+            spawnPopup(ev.x1, ev.y1, `-${ev.value} (${hitChance}%)`, "dmg-player", 1.45);
+            flashDamageVignette();
           }
         } else {
-          appendLog(tick, isPlayer ? "Your melee strike misses!" : "Hostile swings and misses!");
-          spawnFloatText(ev.x1, ev.y1, "MISS", "miss");
+          appendLog(tick, isPlayer ? `Melee strike missed (${hitChance}% hit)!` : `Hostile missed (${hitChance}% hit)!`);
+          spawnPopup(ev.x1, ev.y1, `MISS (${hitChance}%)`, "miss", 1.1);
         }
       } else if (ev.type === LAYOUT.EVT_RANGED_SHOT) {
+        const hitChance = (ev.flags >>> 16) & 0xFFFF;
+        const targetId = ev.flags & 0xFFFF;
+        const hitEntity = targetId > 0 && targetId !== 0xFFFF;
         activeTracers.push({
           x0: ev.x0, y0: ev.y0, x1: ev.x1, y1: ev.y1,
-          r: 1.0, g: 0.88, b: 0.38,
-          age: 0, dur: TRACER_DURATION_SEC,
+          r: 1.0, g: 0.88, b: 0.38, age: 0, dur: TRACER_DURATION_SEC,
         });
-        if (ev.flags > 0 && ev.value > 0) {
-          appendLog(tick, `Ranged shot hits for ${ev.value} damage!`, "good");
-          spawnFloatText(ev.x1, ev.y1, `-${ev.value}`, "dmg-enemy");
-        } else if (ev.flags > 0) {
-          appendLog(tick, "Ranged shot misses the target!");
-          spawnFloatText(ev.x1, ev.y1, "MISS", "miss");
+        if (hitEntity && ev.value > 0) {
+          appendLog(tick, `Ranged hit for ${ev.value} dmg (${hitChance}% hit)!`, "good");
+          spawnPopup(ev.x1, ev.y1, `-${ev.value} (${hitChance}%)`, "dmg-enemy", 1.4);
+        } else if (hitEntity) {
+          appendLog(tick, `Ranged shot missed (${hitChance}% hit)!`);
+          spawnPopup(ev.x1, ev.y1, `MISS (${hitChance}%)`, "miss", 1.1);
         } else {
-          appendLog(tick, `Fired a shot at (${ev.x1}, ${ev.y1}).`);
+          appendLog(tick, `Fired shot at (${ev.x1}, ${ev.y1}).`);
         }
       } else if (ev.type === LAYOUT.EVT_ENTITY_DIED) {
         entityTweens.delete(ev.actorId);
@@ -367,13 +477,46 @@ async function boot() {
           dom.gameoverBanner.classList.remove("hidden");
         } else {
           const name = KIND_NAMES[ev.value] || "Hostile";
-          appendLog(tick, `${name} defeated!`, "good");
-          spawnFloatText(ev.x0, ev.y0, "DEFEATED!", "kill");
+          appendLog(tick, `${name} slain! Walk over their body to loot it (G / I).`, "good");
+          spawnPopup(ev.x0, ev.y0, "KILL!", "kill", 1.45);
         }
+      } else if (ev.type === LAYOUT.EVT_ITEM_PICKED) {
+        const def = itemMap.get(ev.value);
+        const name = def ? def.name : `Item #${ev.value}`;
+        const qty = Math.max(1, (ev.flags >>> 16) & 0xFFFF);
+        const fromCorpse = (ev.flags & 1) !== 0;
+        const qtyStr = qty > 1 ? ` ×${qty}` : "";
+        appendLog(tick, `${fromCorpse ? "Looted" : "Picked up"} ${name}${qtyStr}.`, "good");
+        spawnPopup(ev.x0, ev.y0, `+${name}${qtyStr}`, "loot", 1.2);
+      } else if (ev.type === LAYOUT.EVT_ITEM_EQUIPPED) {
+        const def = itemMap.get(ev.value);
+        appendLog(tick, `Equipped ${def ? def.name : "gear"}.`);
+      } else if (ev.type === LAYOUT.EVT_HEAL) {
+        const def = itemMap.get(ev.flags);
+        appendLog(tick, `Used ${def ? def.name : "medical item"} (+${ev.value} HP).`, "good");
+        spawnPopup(ev.x0, ev.y0, `+${ev.value} HP`, "heal", 1.3);
+      } else if (ev.type === LAYOUT.EVT_CRAFTED) {
+        const def = itemMap.get(ev.value);
+        const name = def ? def.name : "Item";
+        appendLog(tick, `Crafted ${name}!`, "good");
+        spawnPopup(ev.x0, ev.y0, `CRAFTED: ${name}`, "heal", 1.35);
+      } else if (ev.type === LAYOUT.EVT_TREE_CHOPPED) {
+        const pocketed = (ev.flags >>> 16) & 0xFFFF;
+        const dropped = ev.flags & 0xFFFF;
+        if (dropped === 0) {
+          appendLog(tick, `Felled Pine Tree (+${pocketed} Wooden Branch added to pockets).`, "good");
+          spawnPopup(ev.x0, ev.y0, `+${pocketed} Wood`, "loot", 1.25);
+        } else if (pocketed > 0) {
+          appendLog(tick, `Felled Pine Tree: +${pocketed} Wood pocketed, ${dropped} dropped on ground (carry cap full).`, "warn");
+          spawnPopup(ev.x0, ev.y0, `+${pocketed} Wood (${dropped} dropped)`, "alert", 1.4);
+        } else {
+          appendLog(tick, `Felled Pine Tree: ${dropped} Wooden Branch dropped on ground — carry weight full!`, "warn");
+          spawnPopup(ev.x0, ev.y0, `${dropped} Wood dropped (full!)`, "alert", 1.45);
+        }
+      } else if (ev.type === LAYOUT.EVT_OVERBURDENED) {
+        appendLog(tick, `Too heavy (${ev.value}w) — equip a Canvas Backpack or drop gear!`, "warn");
       } else if (ev.type === LAYOUT.EVT_TURN_ENDED) {
         appendLog(tick, `Turn ${ev.x1} — AP refilled (${ev.y1}).`);
-      } else if (ev.type === LAYOUT.EVT_WAITED) {
-        appendLog(tick, `Waited (${ev.value} AP).`);
       } else if (ev.type === LAYOUT.EVT_PATH_BLOCKED) {
         appendLog(tick, `Cannot reach (${ev.x1}, ${ev.y1}).`, "warn");
       }
@@ -401,8 +544,8 @@ async function boot() {
     if (dirty === 0) return;
 
     if (dirty & LAYOUT.DIRTY_RENDER) {
-      const { data, count } = bridge.getRenderSlice();
-      renderer.uploadInstances(data, count);
+      const { data, count, actorStart, actorCount } = bridge.getRenderSlice();
+      renderer.uploadInstances(data, count, actorStart, actorCount);
       applyActiveTweensToGpu();
     }
 
@@ -417,8 +560,11 @@ async function boot() {
       dom.turn.textContent = String(bridge.readHdr(LAYOUT.HDR_TURN_NUMBER));
       dom.apText.textContent = `${ap} / ${maxAp}`;
       dom.apFill.style.width = `${Math.max(0, Math.min(100, (ap / Math.max(1, maxAp)) * 100))}%`;
-      dom.tick.textContent = String(bridge.readHdr(LAYOUT.HDR_WORLD_TICK));
       dom.kills.textContent = String(bridge.readHdr(LAYOUT.HDR_KILLS));
+    }
+
+    if (dirty & (LAYOUT.DIRTY_INVENTORY | LAYOUT.DIRTY_HEADER)) {
+      drawerUI.render(bridge);
     }
 
     if (dirty & (LAYOUT.DIRTY_PATH | LAYOUT.DIRTY_HEADER)) {
@@ -435,9 +581,8 @@ async function boot() {
     handleEvents();
   }
 
-  function dispatchWait() {
-    if (entityTweens.has(bridge.readHdr(LAYOUT.HDR_PLAYER_ID))) return;
-    bridge.queueCommand(LAYOUT.CMD_WAIT);
+  function dispatchQuickPickup() {
+    bridge.queueCommand(LAYOUT.CMD_PICKUP_ALL);
     bridge.step();
     handleEvents();
   }
@@ -456,12 +601,21 @@ async function boot() {
       dispatchEndTurn();
     } else if (e.code === "KeyF") {
       setShootMode(!shootMode);
+    } else if (e.code === "KeyG") {
+      dispatchQuickPickup();
+    } else if (e.code === "KeyI") {
+      drawerUI.toggleTab("inventory");
+      drawerUI.render(bridge);
+    } else if (e.code === "KeyB") {
+      drawerUI.toggleTab("crafting");
+      drawerUI.render(bridge);
     } else if (e.code === "KeyC") {
       renderer.centerOnTile(playerVis.x, playerVis.y);
     } else if (e.code === "KeyR") {
       startNewRun((runSeed + 97) | 0);
     } else if (e.code === "Escape") {
       setShootMode(false);
+      drawerUI.close();
       pendingClick = null;
       bridge.queueCommand(LAYOUT.CMD_CANCEL_PATH);
       bridge.step();
@@ -535,10 +689,12 @@ async function boot() {
     { passive: false }
   );
 
+  dom.btnPickup.addEventListener("click", dispatchQuickPickup);
+  dom.btnInv.addEventListener("click", () => { drawerUI.toggleTab("inventory"); drawerUI.render(bridge); });
+  dom.btnCraft.addEventListener("click", () => { drawerUI.toggleTab("crafting"); drawerUI.render(bridge); });
+  dom.btnDrawerClose.addEventListener("click", () => drawerUI.close());
   dom.btnShoot.addEventListener("click", () => setShootMode(!shootMode));
-  dom.btnWait.addEventListener("click", dispatchWait);
   dom.btnEndTurn.addEventListener("click", dispatchEndTurn);
-  dom.btnCenter.addEventListener("click", () => renderer.centerOnTile(playerVis.x, playerVis.y));
   dom.btnRestart.addEventListener("click", () => startNewRun((runSeed + 97) | 0));
   dom.btnGoRestart.addEventListener("click", () => startNewRun((runSeed + 97) | 0));
 
@@ -549,14 +705,12 @@ async function boot() {
     const dt = Math.min(0.05, (now - prevTime) / 1000);
     prevTime = now;
 
-    // Camera pan
     const panSpeed = 380 / renderer.camera.zoom;
     if (keys.has("KeyW") || keys.has("ArrowUp"))    renderer.camera.y -= panSpeed * dt;
     if (keys.has("KeyS") || keys.has("ArrowDown"))  renderer.camera.y += panSpeed * dt;
     if (keys.has("KeyA") || keys.has("ArrowLeft"))  renderer.camera.x -= panSpeed * dt;
     if (keys.has("KeyD") || keys.has("ArrowRight")) renderer.camera.x += panSpeed * dt;
 
-    // Advance combat tracer VFX
     let needOverlayRefresh = false;
     for (let i = activeTracers.length - 1; i >= 0; i--) {
       activeTracers[i].age += dt;
@@ -566,7 +720,6 @@ async function boot() {
       }
     }
 
-    // Advance smooth walk tweens for player + visible NPCs
     const playerId = bridge.readHdr(LAYOUT.HDR_PLAYER_ID);
     let playerFinishedStep = false;
     for (const [id, tw] of entityTweens) {
@@ -601,11 +754,8 @@ async function boot() {
       }
     }
 
-    if (entityTweens.size > 0) {
-      applyActiveTweensToGpu();
-    }
+    if (entityTweens.size > 0) applyActiveTweensToGpu();
 
-    // Chain next walk step once player finishes the current 1-tile tween
     if (playerFinishedStep && bridge.readHdr(LAYOUT.HDR_TURN_STATE) !== LAYOUT.TURN_GAME_OVER) {
       const hasMore =
         bridge.readHdr(LAYOUT.HDR_ACTIVE_PATH_IDX) < bridge.readHdr(LAYOUT.HDR_ACTIVE_PATH_LEN);
@@ -623,10 +773,9 @@ async function boot() {
     }
 
     syncDirtyState();
-    if (needOverlayRefresh) {
-      buildOverlayLines();
-    }
-    renderer.render();
+    if (needOverlayRefresh) buildOverlayLines();
+    updatePopups(dt);
+    renderer.render(now / 1000, isAimingVisual);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

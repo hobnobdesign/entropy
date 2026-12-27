@@ -64,6 +64,9 @@
     (i32.store (global.get $HDR_HOVER_ENTITY) (i32.const -1))
     (i32.store (global.get $HDR_HOVER_LOS) (i32.const 0))
     (i32.store (global.get $HDR_HOVER_HIT_CHANCE) (i32.const 0))
+    (i32.store (global.get $HDR_HOVER_TERRAIN) (i32.const -1))
+    (i32.store (global.get $HDR_HOVER_MOVE_COST) (i32.const 0))
+    (i32.store (global.get $HDR_HOVER_WALL) (i32.const 0))
 
     (if (i32.eqz (call $world_in_bounds (local.get $hx) (local.get $hy)))
       (then
@@ -86,8 +89,15 @@
       )
     )
 
-    ;; Expose entity at hovered tile ONLY if that tile is VIS_VISIBLE
+    ;; Expose terrain & entity at hovered tile ONLY if explored/visible
     (local.set $vis (call $world_tile_vis (local.get $hx) (local.get $hy)))
+    (if (i32.gt_u (local.get $vis) (global.get $VIS_UNSEEN))
+      (then
+        (i32.store (global.get $HDR_HOVER_TERRAIN) (call $world_tile_terrain (local.get $hx) (local.get $hy)))
+        (i32.store (global.get $HDR_HOVER_MOVE_COST) (call $world_move_cost (local.get $hx) (local.get $hy)))
+        (i32.store (global.get $HDR_HOVER_WALL) (call $world_tile_wall (local.get $hx) (local.get $hy)))
+      )
+    )
     (if (i32.eq (local.get $vis) (global.get $VIS_VISIBLE))
       (then
         (local.set $occ (call $world_tile_occupant (local.get $hx) (local.get $hy)))
@@ -303,13 +313,15 @@
     (i32.const 1)
   )
 
-  ;; Execute player melee attack on adjacent hostile at (tx, ty).
+  ;; Execute player melee attack on adjacent hostile at (tx, ty) using equipped weapon AP.
   (func $cmd_player_melee (param $tx i32) (param $ty i32) (result i32)
     (local $px i32)
     (local $py i32)
     (local $target_id i32)
+    (local $ap_cost i32)
 
-    (if (i32.eqz (call $ensure_player_ap (global.get $COST_MELEE_AP) (i32.const 0)))
+    (local.set $ap_cost (call $player_melee_ap))
+    (if (i32.eqz (call $ensure_player_ap (local.get $ap_cost) (i32.const 0)))
       (then (return (i32.const 0)))
     )
 
@@ -325,25 +337,27 @@
     )
 
     (call $resolve_melee (i32.load (global.get $HDR_PLAYER_ID)) (local.get $target_id) (i32.const 90))
-    (call $spend_player_ap (global.get $COST_MELEE_AP) (i32.const 0))
+    (call $spend_player_ap (local.get $ap_cost) (i32.const 0))
     (i32.const 1)
   )
 
-  ;; Execute player ranged shot toward (tx, ty) if within range and clear LOS.
+  ;; Execute player ranged shot toward (tx, ty) using equipped ranged weapon range & AP.
   (func $cmd_player_shoot (param $tx i32) (param $ty i32) (result i32)
     (local $px i32)
     (local $py i32)
     (local $dist i32)
     (local $hit i32)
+    (local $ap_cost i32)
 
-    (if (i32.eqz (call $ensure_player_ap (global.get $COST_RANGED_AP) (i32.const 0)))
+    (local.set $ap_cost (call $player_ranged_ap))
+    (if (i32.eqz (call $ensure_player_ap (local.get $ap_cost) (i32.const 0)))
       (then (return (i32.const 0)))
     )
 
     (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
     (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
     (local.set $dist (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)))
-    (if (i32.or (i32.eqz (local.get $dist)) (i32.gt_s (local.get $dist) (global.get $RANGED_MAX_RANGE)))
+    (if (i32.or (i32.eqz (local.get $dist)) (i32.gt_s (local.get $dist) (call $player_ranged_range)))
       (then (return (i32.const 0)))
     )
     (if (i32.eqz (call $los_clear (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)))
@@ -352,18 +366,28 @@
 
     (local.set $hit (call $calc_player_hit_chance (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)))
     (call $resolve_ranged_shot (i32.load (global.get $HDR_PLAYER_ID)) (local.get $tx) (local.get $ty) (local.get $hit))
-    (call $spend_player_ap (global.get $COST_RANGED_AP) (i32.const 0))
+    (call $spend_player_ap (local.get $ap_cost) (i32.const 0))
     (i32.const 1)
   )
 
-  ;; Initialize simulation state, 64x64 chunked world, player, initial hostiles, and initial FOV.
+  ;; Initialize simulation state, 64x64 chunked world, player, hostiles, loot, and initial FOV.
+  ;; Preserves HDR_ITEM_DEF_COUNT & HDR_RECIPE_DEF_COUNT packed into STATIC_DATA_BASE at boot.
   (func $init (export "init") (param $seed i32)
+    (local $saved_idefs i32)
+    (local $saved_rdefs i32)
+    (local.set $saved_idefs (i32.load (global.get $HDR_ITEM_DEF_COUNT)))
+    (local.set $saved_rdefs (i32.load (global.get $HDR_RECIPE_DEF_COUNT)))
+
     (memory.fill (global.get $HEADER_BASE)       (i32.const 0) (global.get $HEADER_SIZE))
     (memory.fill (global.get $CMD_BASE)          (i32.const 0) (global.get $CMD_SIZE))
     (memory.fill (global.get $EVENT_BASE)        (i32.const 0) (global.get $EVENT_SIZE))
     (memory.fill (global.get $PREVIEW_PATH_BASE) (i32.const 0) (global.get $PREVIEW_PATH_SIZE))
     (memory.fill (global.get $ACTIVE_PATH_BASE)  (i32.const 0) (global.get $ACTIVE_PATH_SIZE))
     (call $ecs_reset)
+    (call $items_reset)
+
+    (i32.store (global.get $HDR_ITEM_DEF_COUNT)   (local.get $saved_idefs))
+    (i32.store (global.get $HDR_RECIPE_DEF_COUNT) (local.get $saved_rdefs))
 
     (i32.store (global.get $HDR_MAGIC)          (global.get $ABI_MAGIC))
     (i32.store (global.get $HDR_VERSION)        (global.get $ABI_VERSION))
@@ -392,10 +416,11 @@
       (call $ecs_spawn
         (i32.const 1) (i32.const 32) (i32.const 32)
         (global.get $KIND_PLAYER) (global.get $FACTION_PLAYER) (global.get $EFLAG_PLAYER)
-        (global.get $PLAYER_DEFAULT_HP) (global.get $DEFAULT_SPEED) (i32.const 20)
+        (global.get $PLAYER_DEFAULT_HP) (global.get $DEFAULT_SPEED) (i32.const 18)
       )
     )
     (call $ecs_spawn_initial_enemies)
+    (call $items_spawn_initial_world_loot)
 
     ;; Initial Fog of War pass (no danger interrupts on turn 1 spawn)
     (drop (call $fov_recompute (i32.const 0)))
@@ -502,33 +527,45 @@
                     )
                   )
                   (else
-                    ;; Standard A* click-to-move
-                    (local.set $plen
-                      (call $astar_find_path
-                        (local.get $px) (local.get $py)
-                        (local.get $arg0) (local.get $arg1)
-                        (global.get $ACTIVE_PATH_BASE)
-                      )
-                    )
-                    (if (i32.gt_s (local.get $plen) (i32.const 0))
+                    (if (i32.and
+                          (i32.eq (call $world_tile_wall (local.get $arg0) (local.get $arg1)) (global.get $WALL_TREE))
+                          (i32.le_s (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $arg0) (local.get $arg1)) (i32.const 1)))
                       (then
-                        (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (local.get $plen))
-                        (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
-                        (if (call $advance_one_path_step)
+                        ;; Adjacent Pine Tree clicked -> chop for Wooden Branches!
+                        (if (call $cmd_chop_tree (local.get $arg0) (local.get $arg1))
                           (then (local.set $need_repack (i32.const 1)))
                         )
                       )
                       (else
-                        (if (i32.lt_s (local.get $plen) (i32.const 0))
+                        ;; Standard A* click-to-move
+                        (local.set $plen
+                          (call $astar_find_path
+                            (local.get $px) (local.get $py)
+                            (local.get $arg0) (local.get $arg1)
+                            (global.get $ACTIVE_PATH_BASE)
+                          )
+                        )
+                        (if (i32.gt_s (local.get $plen) (i32.const 0))
                           (then
-                            (call $push_event
-                              (global.get $EVT_PATH_BLOCKED)
-                              (i32.load (global.get $HDR_PLAYER_ID))
-                              (local.get $px) (local.get $py)
-                              (local.get $arg0) (local.get $arg1)
-                              (i32.const 0) (i32.const 0)
+                            (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (local.get $plen))
+                            (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
+                            (if (call $advance_one_path_step)
+                              (then (local.set $need_repack (i32.const 1)))
                             )
-                            (call $set_dirty (i32.or (global.get $DIRTY_HEADER) (global.get $DIRTY_LOG)))
+                          )
+                          (else
+                            (if (i32.lt_s (local.get $plen) (i32.const 0))
+                              (then
+                                (call $push_event
+                                  (global.get $EVT_PATH_BLOCKED)
+                                  (i32.load (global.get $HDR_PLAYER_ID))
+                                  (local.get $px) (local.get $py)
+                                  (local.get $arg0) (local.get $arg1)
+                                  (i32.const 0) (i32.const 0)
+                                )
+                                (call $set_dirty (i32.or (global.get $DIRTY_HEADER) (global.get $DIRTY_LOG)))
+                              )
+                            )
                           )
                         )
                       )
@@ -609,6 +646,57 @@
                 (local.set $need_repack (i32.const 1))
               )
             )
+
+            ;; Phase 3: Item, Equipment, Container & Tag-Based Crafting commands
+            (if (i32.eq (local.get $type) (global.get $CMD_PICKUP_ITEM))
+              (then
+                (if (call $cmd_pickup_item (local.get $arg0))
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+            (if (i32.eq (local.get $type) (global.get $CMD_DROP_ITEM))
+              (then
+                (if (call $cmd_drop_item (local.get $arg0))
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+            (if (i32.eq (local.get $type) (global.get $CMD_EQUIP_ITEM))
+              (then
+                (if (call $cmd_equip_item (local.get $arg0))
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+            (if (i32.eq (local.get $type) (global.get $CMD_USE_ITEM))
+              (then
+                (if (call $cmd_use_item (local.get $arg0))
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+            (if (i32.eq (local.get $type) (global.get $CMD_STASH_ITEM))
+              (then
+                (if (call $cmd_stash_item (local.get $arg0))
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+            (if (i32.eq (local.get $type) (global.get $CMD_CRAFT_RECIPE))
+              (then
+                (if (call $cmd_craft_recipe (local.get $arg0))
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+            (if (i32.eq (local.get $type) (global.get $CMD_PICKUP_ALL))
+              (then
+                (if (call $cmd_pickup_all)
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
           )
         )
 
@@ -627,7 +715,8 @@
         (call $set_dirty
           (i32.or (global.get $DIRTY_RENDER)
             (i32.or (global.get $DIRTY_HEADER)
-              (i32.or (global.get $DIRTY_VITALS) (global.get $DIRTY_PATH))))
+              (i32.or (global.get $DIRTY_VITALS)
+                (i32.or (global.get $DIRTY_PATH) (global.get $DIRTY_INVENTORY)))))
         )
       )
     )

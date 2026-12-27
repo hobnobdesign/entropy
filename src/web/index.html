@@ -3,15 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Entropy — Phase 2</title>
+  <title>Entropy — Phase 3</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
   <canvas id="gl-canvas"></canvas>
+  <div id="hit-vignette"></div>
   <div id="fx-layer"></div>
 
   <header id="hud-top" class="panel">
-    <div class="title">ENTROPY <span class="badge">PHASE 2</span></div>
+    <div class="title">ENTROPY <span class="badge">PHASE 3</span></div>
 
     <div class="vitals-group">
       <div class="bar-widget">
@@ -37,19 +38,36 @@
     </div>
 
     <div class="stats">
-      <span>Tick: <strong id="stat-tick">0</strong></span>
+      <span>Wt: <strong id="stat-carry">0/80</strong></span>
       <span>Kills: <strong id="stat-kills">0</strong></span>
       <span>Target: <strong id="stat-path">—</strong></span>
     </div>
 
     <div class="controls">
+      <button id="btn-pickup" type="button">Loot [G]</button>
+      <button id="btn-inv" type="button">Inventory (I)</button>
+      <button id="btn-craft" type="button">Craft (B)</button>
       <button id="btn-shoot" type="button">Shoot (F)</button>
-      <button id="btn-wait" type="button">Wait (100)</button>
       <button id="btn-end-turn" class="btn-primary" type="button">End Turn (Space)</button>
-      <button id="btn-center" type="button">Center (C)</button>
       <button id="btn-restart" type="button">New Run (R)</button>
     </div>
   </header>
+
+  <aside id="side-drawer" class="panel hidden">
+    <div class="drawer-header">
+      <span id="drawer-title">Inventory</span>
+      <button id="btn-drawer-close" type="button">✕</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <aside id="proximity-panel" class="panel hidden">
+    <div class="drawer-header proximity-header">
+      <span id="proximity-title">Nearby Loot</span>
+      <button id="btn-take-all" class="btn-good" type="button">Take All [G]</button>
+    </div>
+    <div id="proximity-body" class="drawer-body"></div>
+  </aside>
 
   <div id="cursor-badge" class="cursor-badge hidden"></div>
 
@@ -60,12 +78,12 @@
   </div>
 
   <aside id="hud-log" class="panel">
-    <div class="panel-header">Combat &amp; Event Log</div>
+    <div class="panel-header">Combat &amp; Survival Log</div>
     <ul id="log-list"></ul>
   </aside>
 
   <footer id="hud-help" class="panel">
-    Left-click tile: walk (auto-stops on new danger) &nbsp;|&nbsp; Click enemy: melee (120 AP) or shoot (150 AP) &nbsp;|&nbsp; F: Shoot Mode &nbsp;|&nbsp; Space: End Turn &nbsp;|&nbsp; Esc: stop/cancel &nbsp;|&nbsp; WASD/Right-drag: pan
+    Click: walk / attack &nbsp;|&nbsp; G: Loot &nbsp;|&nbsp; I: Inventory &nbsp;|&nbsp; B: Craft &nbsp;|&nbsp; F: Shoot &nbsp;|&nbsp; Space: End Turn &nbsp;|&nbsp; C: Center &nbsp;|&nbsp; X-ray &amp; acoustic pings reveal actors behind walls
   </footer>
 
   <script type="module" src="/main.js"></script>

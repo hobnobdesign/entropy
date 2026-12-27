@@ -107,6 +107,38 @@
     (i32.lt_s (call $world_tile_occupant (local.get $tx) (local.get $ty)) (i32.const 0))
   )
 
+  ;; Returns terrain_id at (tx, ty), or -1 if out of bounds.
+  (func $world_tile_terrain (param $tx i32) (param $ty i32) (result i32)
+    (local $addr i32)
+    (if (i32.eqz (call $world_in_bounds (local.get $tx) (local.get $ty)))
+      (then (return (i32.const -1)))
+    )
+    (local.set $addr (call $world_tile_addr (local.get $tx) (local.get $ty)))
+    (i32.load8_u (i32.add (local.get $addr) (global.get $TILE_OFF_TERRAIN)))
+  )
+
+  ;; Returns wall_id at (tx, ty), or 0 if out of bounds.
+  (func $world_tile_wall (export "world_tile_wall") (param $tx i32) (param $ty i32) (result i32)
+    (local $addr i32)
+    (if (i32.eqz (call $world_in_bounds (local.get $tx) (local.get $ty)))
+      (then (return (i32.const 0)))
+    )
+    (local.set $addr (call $world_tile_addr (local.get $tx) (local.get $ty)))
+    (i32.load8_u (i32.add (local.get $addr) (global.get $TILE_OFF_WALL)))
+  )
+
+  ;; Clear a felled tree on (tx, ty) back into walkable grass, preserving current visibility.
+  (func $world_clear_tree (param $tx i32) (param $ty i32)
+    (local $addr i32)
+    (if (i32.eqz (call $world_in_bounds (local.get $tx) (local.get $ty)))
+      (then (return))
+    )
+    (local.set $addr (call $world_tile_addr (local.get $tx) (local.get $ty)))
+    (i32.store8  (i32.add (local.get $addr) (global.get $TILE_OFF_WALL))      (global.get $WALL_NONE))
+    (i32.store8  (i32.add (local.get $addr) (global.get $TILE_OFF_FLAGS))     (i32.const 0))
+    (i32.store16 (i32.add (local.get $addr) (global.get $TILE_OFF_MOVE_COST)) (global.get $COST_GRASS))
+  )
+
   ;; Returns cardinal movement cost (AP/ticks) for entering (tx, ty), or 0 if impassable.
   (func $world_move_cost (param $tx i32) (param $ty i32) (result i32)
     (local $addr i32)
@@ -246,9 +278,9 @@
                     )
                   )
                   (else
-                    (if (i32.lt_u (local.get $r) (i32.const 20))
+                    (if (i32.lt_u (local.get $r) (i32.const 24))
                       (then
-                        ;; Slow muddy ground (160 AP)
+                        ;; Slow muddy bog (180 AP — A* routes around!)
                         (call $world_set_tile
                           (local.get $x) (local.get $y)
                           (global.get $TERRAIN_MUD)
@@ -258,7 +290,7 @@
                         )
                       )
                       (else
-                        ;; Standard grass (100 AP)
+                        ;; Standard wild grass (105 AP)
                         (call $world_set_tile
                           (local.get $x) (local.get $y)
                           (global.get $TERRAIN_GRASS)

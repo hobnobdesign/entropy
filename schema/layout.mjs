@@ -7,7 +7,6 @@ function alignUp(value, alignment) {
   return (value + alignment - 1) & ~(alignment - 1);
 }
 
-// Allocate non-overlapping arenas sequentially from byte 0.
 let cursor = 0;
 function allocArena(sizeBytes, alignment = 16) {
   const base = alignUp(cursor, alignment);
@@ -16,40 +15,50 @@ function allocArena(sizeBytes, alignment = 16) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. World, Path & ECS Geometry
+// 1. World, Path, ECS & Item Geometry
 // ---------------------------------------------------------------------------
-const CHUNK_SIZE = 16;          // 16 x 16 tiles per chunk
-const WORLD_CHUNKS_X = 4;       // 4 x 4 active chunks
+const CHUNK_SIZE = 16;
+const WORLD_CHUNKS_X = 4;
 const WORLD_CHUNKS_Y = 4;
 const WORLD_W = CHUNK_SIZE * WORLD_CHUNKS_X; // 64
 const WORLD_H = CHUNK_SIZE * WORLD_CHUNKS_Y; // 64
 const WORLD_TILES = WORLD_W * WORLD_H;       // 4096
-const TILE_STRIDE = 8;          // 8 bytes per tile
+const TILE_STRIDE = 8;
 
 const PATH_MAX_STEPS = 256;
-const PATH_STEP_STRIDE = 8;     // 4 x i16: x, y, step_cost, cum_cost
+const PATH_STEP_STRIDE = 8; // 4 x i16
 
-const MAX_ENTITIES = 128;       // Slot 0 unused (null); slot 1 = player; 2..127 = NPCs
+const MAX_ENTITIES = 128;
+
+// Static Data Tables (packed by JS from data/*.json at boot)
+const ITEM_DEF_MAX = 64;
+const ITEM_DEF_STRIDE = 40; // 10 x i32: id, tags, weight, damage, range, ap_cost, heal, cap_bonus, max_stack, vis_model
+
+const RECIPE_DEF_MAX = 64;
+const RECIPE_DEF_STRIDE = 32; // 8 x i32
+
+// Runtime Item Instances
+const MAX_ITEMS = 512;
+const ITEM_INST_STRIDE = 16; // def_id(u16), loc(u8), flags(u8), x(i16), y(i16), dur(i16), max_dur(i16), qty(i16), owner(i16)
 
 // ---------------------------------------------------------------------------
 // 2. Arena Sizes & Capacities
 // ---------------------------------------------------------------------------
-const HEADER_SIZE = 4096; // Page 0 control block (4 KiB)
-
+const HEADER_SIZE = 4096;
 const CMD_MAX = 64;
-const CMD_STRIDE = 16; // 4 x i32: type, arg0, arg1, arg2
-
+const CMD_STRIDE = 16;
 const EVENT_MAX = 256;
-const EVENT_STRIDE = 32; // 8 x i32: type, actor_id, x0, y0, x1, y1, value, flags
+const EVENT_STRIDE = 32;
 
 const RENDER_MAX_INSTANCES = 16384;
 const RENDER_INSTANCE_FLOATS = 8;
-const RENDER_INSTANCE_STRIDE = RENDER_INSTANCE_FLOATS * 4; // 32 bytes (8 x f32)
+const RENDER_INSTANCE_STRIDE = RENDER_INSTANCE_FLOATS * 4; // 32 bytes
 
-const STATIC_DATA_SIZE = 64 * 1024;   // 64 KiB: JSON->binary game definitions
-const WORLD_CHUNKS_SIZE = 256 * 1024; // 256 KiB: active chunk pool
-const ECS_POOLS_SIZE = 128 * 1024;    // 128 KiB: SoA entity/item/skill pools
-const SCRATCH_SIZE = 96 * 1024;       // 96 KiB: A* open/closed heaps & scratchpad
+const STATIC_DATA_SIZE  = 64 * 1024;
+const WORLD_CHUNKS_SIZE = 256 * 1024;
+const ECS_POOLS_SIZE    = 128 * 1024;
+const ITEMS_POOL_SIZE   = 16 * 1024;
+const SCRATCH_SIZE      = 96 * 1024;
 
 const ARENA_HEADER       = allocArena(HEADER_SIZE, 4096);
 const ARENA_CMD          = allocArena(CMD_MAX * CMD_STRIDE, 64);
@@ -60,9 +69,14 @@ const ARENA_RENDER       = allocArena(RENDER_MAX_INSTANCES * RENDER_INSTANCE_STR
 const ARENA_STATIC_DATA  = allocArena(STATIC_DATA_SIZE, 64);
 const ARENA_WORLD_CHUNKS = allocArena(WORLD_CHUNKS_SIZE, 64);
 const ARENA_ECS_POOLS    = allocArena(ECS_POOLS_SIZE, 64);
+const ARENA_ITEMS_POOL   = allocArena(ITEMS_POOL_SIZE, 64);
 const ARENA_SCRATCH      = allocArena(SCRATCH_SIZE, 64);
 
-// Sub-allocations inside ECS_POOLS (Struct-of-Arrays indexed by entity_id 0..MAX_ENTITIES-1)
+// Sub-allocations inside STATIC_DATA
+const ITEM_DEF_BASE   = ARENA_STATIC_DATA.base;
+const RECIPE_DEF_BASE = alignUp(ITEM_DEF_BASE + ITEM_DEF_MAX * ITEM_DEF_STRIDE, 64);
+
+// Sub-allocations inside ECS_POOLS
 let ecsCur = ARENA_ECS_POOLS.base;
 function allocEcs(count, elemBytes) {
   const base = alignUp(ecsCur, Math.max(4, elemBytes));
@@ -70,49 +84,46 @@ function allocEcs(count, elemBytes) {
   return base;
 }
 
-const ENT_FLAGS_BASE       = allocEcs(MAX_ENTITIES, 2); // u16 bitmask
-const ENT_X_BASE           = allocEcs(MAX_ENTITIES, 2); // i16
-const ENT_Y_BASE           = allocEcs(MAX_ENTITIES, 2); // i16
-const ENT_HP_BASE          = allocEcs(MAX_ENTITIES, 2); // i16
-const ENT_MAX_HP_BASE      = allocEcs(MAX_ENTITIES, 2); // i16
-const ENT_SPEED_BASE       = allocEcs(MAX_ENTITIES, 2); // i16
-const ENT_ATK_DMG_BASE     = allocEcs(MAX_ENTITIES, 2); // i16
-const ENT_NEXT_TICK_BASE   = allocEcs(MAX_ENTITIES, 4); // i32 timeline clock
-const ENT_KIND_BASE        = allocEcs(MAX_ENTITIES, 1); // u8
-const ENT_FACTION_BASE     = allocEcs(MAX_ENTITIES, 1); // u8
-const ENT_AI_STATE_BASE    = allocEcs(MAX_ENTITIES, 1); // u8
-const ENT_SEEN_BASE        = allocEcs(MAX_ENTITIES, 1); // u8 (1 = currently visible to player)
-const ENT_LAST_PX_BASE     = allocEcs(MAX_ENTITIES, 2); // i16 last known player x
-const ENT_LAST_PY_BASE     = allocEcs(MAX_ENTITIES, 2); // i16 last known player y
-const ENT_RENDER_IDX_BASE  = allocEcs(MAX_ENTITIES, 2); // i16 GPU instance index (-1 if hidden)
+const ENT_FLAGS_BASE       = allocEcs(MAX_ENTITIES, 2);
+const ENT_X_BASE           = allocEcs(MAX_ENTITIES, 2);
+const ENT_Y_BASE           = allocEcs(MAX_ENTITIES, 2);
+const ENT_HP_BASE          = allocEcs(MAX_ENTITIES, 2);
+const ENT_MAX_HP_BASE      = allocEcs(MAX_ENTITIES, 2);
+const ENT_SPEED_BASE       = allocEcs(MAX_ENTITIES, 2);
+const ENT_ATK_DMG_BASE     = allocEcs(MAX_ENTITIES, 2);
+const ENT_NEXT_TICK_BASE   = allocEcs(MAX_ENTITIES, 4);
+const ENT_KIND_BASE        = allocEcs(MAX_ENTITIES, 1);
+const ENT_FACTION_BASE     = allocEcs(MAX_ENTITIES, 1);
+const ENT_AI_STATE_BASE    = allocEcs(MAX_ENTITIES, 1);
+const ENT_SEEN_BASE        = allocEcs(MAX_ENTITIES, 1);
+const ENT_LAST_PX_BASE     = allocEcs(MAX_ENTITIES, 2);
+const ENT_LAST_PY_BASE     = allocEcs(MAX_ENTITIES, 2);
+const ENT_RENDER_IDX_BASE  = allocEcs(MAX_ENTITIES, 2);
 
-// Sub-allocations inside SCRATCH for A* pathfinding (4096 tiles = 64x64)
-const ASTAR_G_BASE      = ARENA_SCRATCH.base;                            // 4096 * 4 = 16384 B (i32)
-const ASTAR_PARENT_BASE = ASTAR_G_BASE + WORLD_TILES * 4;                // 4096 * 2 =  8192 B (i16)
-const ASTAR_STATE_BASE  = ASTAR_PARENT_BASE + WORLD_TILES * 2;           // 4096 * 1 =  4096 B (u8)
-const ASTAR_HEAP_NODE   = alignUp(ASTAR_STATE_BASE + WORLD_TILES, 4);    // 4096 * 2 =  8192 B (i16)
-const ASTAR_HEAP_F      = alignUp(ASTAR_HEAP_NODE + WORLD_TILES * 2, 4); // 4096 * 4 = 16384 B (i32)
-const ASTAR_REV_BUF     = alignUp(ASTAR_HEAP_F + WORLD_TILES * 4, 4);    // 256  * 2 =   512 B (i16)
+// Sub-allocations inside SCRATCH for A* pathfinding
+const ASTAR_G_BASE      = ARENA_SCRATCH.base;
+const ASTAR_PARENT_BASE = ASTAR_G_BASE + WORLD_TILES * 4;
+const ASTAR_STATE_BASE  = ASTAR_PARENT_BASE + WORLD_TILES * 2;
+const ASTAR_HEAP_NODE   = alignUp(ASTAR_STATE_BASE + WORLD_TILES, 4);
+const ASTAR_HEAP_F      = alignUp(ASTAR_HEAP_NODE + WORLD_TILES * 2, 4);
+const ASTAR_REV_BUF     = alignUp(ASTAR_HEAP_F + WORLD_TILES * 4, 4);
 
 const TOTAL_BYTES = alignUp(cursor, PAGE_SIZE);
 const INITIAL_PAGES = TOTAL_BYTES / PAGE_SIZE;
-const MAX_PAGES = 256; // 16 MiB ceiling
+const MAX_PAGES = 256;
 
 // ---------------------------------------------------------------------------
 // 3. Constants & Field Offsets
 // ---------------------------------------------------------------------------
 export const SCHEMA = {
-  // Memory geometry
   PAGE_SIZE,
   INITIAL_PAGES,
   MAX_PAGES,
   TOTAL_BYTES,
 
-  // Magic & ABI version
   ABI_MAGIC: 0x454E5452, // "ENTR"
-  ABI_VERSION: 3,
+  ABI_VERSION: 5,
 
-  // World & entity geometry
   CHUNK_SIZE,
   WORLD_CHUNKS_X,
   WORLD_CHUNKS_Y,
@@ -121,6 +132,18 @@ export const SCHEMA = {
   WORLD_TILES,
   TILE_STRIDE,
   MAX_ENTITIES,
+
+  // Static Data & Items
+  ITEM_DEF_BASE,
+  ITEM_DEF_MAX,
+  ITEM_DEF_STRIDE,
+  RECIPE_DEF_BASE,
+  RECIPE_DEF_MAX,
+  RECIPE_DEF_STRIDE,
+  ITEMS_BASE: ARENA_ITEMS_POOL.base,
+  ITEMS_POOL_SIZE: ARENA_ITEMS_POOL.size,
+  MAX_ITEMS,
+  ITEM_INST_STRIDE,
 
   // Arena base addresses & sizes
   HEADER_BASE: ARENA_HEADER.base,
@@ -218,19 +241,90 @@ export const SCHEMA = {
   HDR_PLAYER_MAX_HP:      104,
   HDR_ENTITY_COUNT:       108,
   HDR_KILLS:              112,
-  HDR_HOVER_ENTITY:       116, // entity_id at hovered tile (if visible), else -1
-  HDR_HOVER_LOS:          120, // 1 if clear LOS from player to hover tile
-  HDR_HOVER_HIT_CHANCE:   124, // 0..100 estimated hit chance for ranged/melee on hovered tile
+  HDR_HOVER_ENTITY:       116,
+  HDR_HOVER_LOS:          120,
+  HDR_HOVER_HIT_CHANCE:   124,
+  HDR_ITEM_DEF_COUNT:     128,
+  HDR_RECIPE_DEF_COUNT:   132,
+  HDR_ITEM_COUNT:         136,
+  HDR_EQ_MELEE_ITEM:      140,
+  HDR_EQ_RANGED_ITEM:     144,
+  HDR_EQ_BACKPACK_ITEM:   148,
+  HDR_CARRY_WEIGHT:       152,
+  HDR_CARRY_CAPACITY:     156,
+  HDR_ACTOR_RENDER_START: 160,
+  HDR_ACTOR_RENDER_COUNT: 164,
+  HDR_HOVER_TERRAIN:      168,
+  HDR_HOVER_MOVE_COST:    172,
+  HDR_HOVER_WALL:         176, // wall_id at hovered tile (0 if none, 3=WALL_TREE)
+
+  // ItemDef field byte offsets (stride 40 = 10 x i32)
+  IDEF_OFF_ID:        0,
+  IDEF_OFF_TAGS:      4,
+  IDEF_OFF_WEIGHT:    8,
+  IDEF_OFF_DAMAGE:    12,
+  IDEF_OFF_RANGE:     16,
+  IDEF_OFF_AP_COST:   20,
+  IDEF_OFF_HEAL:      24,
+  IDEF_OFF_CAP_BONUS: 28,
+  IDEF_OFF_MAX_STACK: 32,
+  IDEF_OFF_VIS_MODEL: 36,
+
+  // RecipeDef field byte offsets (stride 32 = 8 x i32)
+  RDEF_OFF_ID:         0,
+  RDEF_OFF_OUT_DEF_ID: 4,
+  RDEF_OFF_AP_COST:    8,
+  RDEF_OFF_REQ_TAG1:   12,
+  RDEF_OFF_REQ_CNT1:   16,
+  RDEF_OFF_REQ_TAG2:   20,
+  RDEF_OFF_REQ_CNT2:   24,
+  RDEF_OFF_TOOL_TAG:   28,
+
+  // Item Instance field byte offsets (stride 16)
+  ITEM_OFF_DEF_ID:   0,  // u16
+  ITEM_OFF_LOC:      2,  // u8
+  ITEM_OFF_FLAGS:    3,  // u8
+  ITEM_OFF_X:        4,  // i16 (world x if ground/corpse, owner entity_id if carried)
+  ITEM_OFF_Y:        6,  // i16 (world y if ground/corpse, container item_id if nested)
+  ITEM_OFF_DUR:      8,  // i16
+  ITEM_OFF_MAX_DUR:  10, // i16
+  ITEM_OFF_QTY:      12, // i16 stack quantity (>= 1)
+  ITEM_OFF_OWNER:    14, // i16 corpse entity_id if ILOC_CORPSE, else 0
+
+  // Item locations
+  ILOC_FREE:             0,
+  ILOC_GROUND:           1,
+  ILOC_INVENTORY:        2,
+  ILOC_EQUIP_MELEE:      3,
+  ILOC_EQUIP_RANGED:     4,
+  ILOC_EQUIP_BACKPACK:   5,
+  ILOC_IN_CONTAINER:     6,
+  ILOC_CORPSE:           7,
+
+  // Item Tag Bitmasks (u32)
+  TAG_SHARP:         1 << 0,
+  TAG_WOOD:          1 << 1,
+  TAG_CLOTH:         1 << 2,
+  TAG_METAL:         1 << 3,
+  TAG_MEDICAL:       1 << 4,
+  TAG_WEAPON_MELEE:  1 << 5,
+  TAG_WEAPON_RANGED: 1 << 6,
+  TAG_AMMO:          1 << 7,
+  TAG_CONTAINER:     1 << 8,
+  TAG_CONSUMABLE:    1 << 9,
+  TAG_CORDAGE:       1 << 10,
+  TAG_TOOL:          1 << 11,
+  TAG_HERB:          1 << 12,
 
   // Tile record field byte offsets (stride 8)
-  TILE_OFF_TERRAIN:   0, // u8
-  TILE_OFF_WALL:      1, // u8
-  TILE_OFF_FLAGS:     2, // u8
-  TILE_OFF_VIS:       3, // u8
-  TILE_OFF_OCCUPANT:  4, // i16 (-1 = empty)
-  TILE_OFF_MOVE_COST: 6, // u16
+  TILE_OFF_TERRAIN:   0,
+  TILE_OFF_WALL:      1,
+  TILE_OFF_FLAGS:     2,
+  TILE_OFF_VIS:       3,
+  TILE_OFF_OCCUPANT:  4,
+  TILE_OFF_MOVE_COST: 6,
 
-  // Path step record field byte offsets (stride 8 = 4 x i16)
+  // Path step record field byte offsets (stride 8)
   PSTEP_OFF_X:         0,
   PSTEP_OFF_Y:         2,
   PSTEP_OFF_STEP_COST: 4,
@@ -288,6 +382,7 @@ export const SCHEMA = {
   EFLAG_ALIVE:   1 << 0,
   EFLAG_PLAYER:  1 << 1,
   EFLAG_HOSTILE: 1 << 2,
+  EFLAG_CORPSE:  1 << 3,
 
   // Entity kinds
   KIND_PLAYER:    0,
@@ -304,17 +399,23 @@ export const SCHEMA = {
   AI_PATROL: 1,
   AI_CHASE:  2,
 
-  // Vision & Combat rules
+  // Vision, Hearing & Distinct Terrain Movement Costs (AP/tile at speed 100)
   PLAYER_VISION_RADIUS: 11,
+  PLAYER_HEAR_RADIUS:   6,
   ENEMY_VISION_RADIUS:  9,
   RANGED_MAX_RANGE:     9,
-  COST_ROAD:            80,
-  COST_GRASS:           100,
-  COST_STONE:           95,
-  COST_MUD:             160,
-  COST_MIN_HEUR:        80,
+  BASE_CARRY_CAPACITY:  80,
+  COST_ROAD:            75,   // Fast curated dirt road
+  COST_STONE:           90,   // Smooth ruin stonework
+  COST_GRASS:           105,  // Wild grass (inconvenient vs road)
+  COST_MUD:             180,  // Heavy bog/mud (A* actively routes around!)
+  COST_MIN_HEUR:        75,   // Admissible A* lower bound
   COST_MELEE_AP:        120,
   COST_RANGED_AP:       150,
+  COST_PICKUP_AP:       40,
+  COST_EQUIP_AP:        40,
+  COST_DROP_AP:         20,
+  COST_CHOP_AP:         110,
   DEFAULT_MAX_AP:       500,
   DEFAULT_SPEED:        100,
   PLAYER_DEFAULT_HP:    100,
@@ -324,7 +425,7 @@ export const SCHEMA = {
   TURN_RUNNING:            1,
   TURN_GAME_OVER:          2,
 
-  // Dirty bitmask flags (WASM -> JS UI/render sync)
+  // Dirty bitmask flags
   DIRTY_HEADER:    1 << 0,
   DIRTY_RENDER:    1 << 1,
   DIRTY_VITALS:    1 << 2,
@@ -336,15 +437,22 @@ export const SCHEMA = {
   DIRTY_ALL:       0xFF,
 
   // Command types (JS -> WASM)
-  CMD_NONE:        0,
-  CMD_PING:        1,
-  CMD_CLICK_TILE:  2,
-  CMD_WAIT:        3,
-  CMD_STEP_PATH:   4,
-  CMD_END_TURN:    5,
-  CMD_CANCEL_PATH: 6,
-  CMD_SHOOT_TILE:  7,
-  CMD_MELEE_TILE:  8,
+  CMD_NONE:         0,
+  CMD_PING:         1,
+  CMD_CLICK_TILE:   2,
+  CMD_WAIT:         3,
+  CMD_STEP_PATH:    4,
+  CMD_END_TURN:     5,
+  CMD_CANCEL_PATH:  6,
+  CMD_SHOOT_TILE:   7,
+  CMD_MELEE_TILE:   8,
+  CMD_PICKUP_ITEM:  9,  // arg0 = item_id (-1 = loot any nearby ground or corpse item)
+  CMD_DROP_ITEM:    10,
+  CMD_EQUIP_ITEM:   11,
+  CMD_USE_ITEM:     12,
+  CMD_STASH_ITEM:   13,
+  CMD_CRAFT_RECIPE: 14,
+  CMD_PICKUP_ALL:   15, // loot all nearby ground & corpse items that fit in carry capacity (40 AP)
 
   // Event types (WASM -> JS)
   EVT_NONE:              0,
@@ -355,9 +463,16 @@ export const SCHEMA = {
   EVT_AP_EXHAUSTED:      5,
   EVT_PATH_BLOCKED:      6,
   EVT_DANGER_SPOTTED:    7,
-  EVT_MELEE_ATTACK:      8, // actor_id=attacker, x0/y0=from, x1/y1=to, value=damage (0=miss), flags=target_id
-  EVT_RANGED_SHOT:       9, // actor_id=attacker, x0/y0=from, x1/y1=to, value=damage (0=miss), flags=target_id
-  EVT_ENTITY_DIED:       10, // actor_id=dead_id, x0/y0=pos, value=kind
+  EVT_MELEE_ATTACK:      8, // value=dmg(0=miss), flags=(hitChance<<16)|(targetId&0xFFFF)
+  EVT_RANGED_SHOT:       9, // value=dmg(0=miss), flags=(hitChance<<16)|(targetId&0xFFFF)
+  EVT_ENTITY_DIED:       10,
+  EVT_ITEM_PICKED:       11, // value=def_id, flags=(qty<<16)|(fromCorpse?1:0)
+  EVT_ITEM_EQUIPPED:     12,
+  EVT_HEAL:              13,
+  EVT_CRAFTED:           14,
+  EVT_OVERBURDENED:      15,
+  EVT_CRAFT_FAILED:      16,
+  EVT_TREE_CHOPPED:      17, // actor_id=player, x0/y0=tree tile, value=wood_qty, flags=def_id(4)
 
   // Sprite IDs
   SPRITE_TILE_DIAMOND: 0,
@@ -367,6 +482,9 @@ export const SCHEMA = {
   SPRITE_TREE:         4,
   SPRITE_PATH_PIP:     5,
   SPRITE_ENEMY_MARKER: 6,
+  SPRITE_LOOT_DROP:    7,
+  SPRITE_SOUND_PING:   8,
+  SPRITE_CORPSE:       9,
 };
 
 export const ARENAS = [
@@ -379,5 +497,6 @@ export const ARENAS = [
   { name: "STATIC_DATA",  ...ARENA_STATIC_DATA },
   { name: "WORLD_CHUNKS", ...ARENA_WORLD_CHUNKS },
   { name: "ECS_POOLS",    ...ARENA_ECS_POOLS },
+  { name: "ITEMS_POOL",   ...ARENA_ITEMS_POOL },
   { name: "SCRATCH",      ...ARENA_SCRATCH },
 ];

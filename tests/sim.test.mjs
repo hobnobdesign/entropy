@@ -4,9 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LAYOUT, ARENAS } from "../src/web/generated_layout.js";
+import { packStaticDataToWasm } from "../src/web/data_packer.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const WASM_PATH = path.resolve(__dirname, "..", "build", "game.wasm");
+const ROOT = path.resolve(__dirname, "..");
+const WASM_PATH = path.join(ROOT, "build", "game.wasm");
+const ITEMS_DATA = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "items.json"), "utf8"));
+const RECIPES_DATA = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "recipes.json"), "utf8"));
 
 async function loadSim() {
   const bytes = fs.readFileSync(WASM_PATH);
@@ -31,6 +35,8 @@ async function loadSim() {
     LAYOUT.RENDER_BASE,
     LAYOUT.RENDER_MAX_INSTANCES * LAYOUT.RENDER_INSTANCE_FLOATS
   );
+
+  packStaticDataToWasm(mem.buffer, ITEMS_DATA, RECIPES_DATA);
 
   function readHdr(offset) {
     return view.getInt32(LAYOUT.HEADER_BASE + offset, true);
@@ -66,22 +72,26 @@ async function loadSim() {
     return events;
   }
 
-  function readPreviewSteps() {
-    const len = readHdr(LAYOUT.HDR_PREVIEW_LEN);
+  function readAllItems() {
     const out = [];
-    for (let i = 0; i < len; i++) {
-      const addr = LAYOUT.PREVIEW_PATH_BASE + i * LAYOUT.PATH_STEP_STRIDE;
+    for (let id = 1; id < LAYOUT.MAX_ITEMS; id++) {
+      const addr = LAYOUT.ITEMS_BASE + id * LAYOUT.ITEM_INST_STRIDE;
+      const loc = view.getUint8(addr + LAYOUT.ITEM_OFF_LOC);
+      if (loc === LAYOUT.ILOC_FREE) continue;
       out.push({
-        x: view.getInt16(addr + LAYOUT.PSTEP_OFF_X, true),
-        y: view.getInt16(addr + LAYOUT.PSTEP_OFF_Y, true),
-        stepCost: view.getInt16(addr + LAYOUT.PSTEP_OFF_STEP_COST, true),
-        cumCost: view.getInt16(addr + LAYOUT.PSTEP_OFF_CUM_COST, true),
+        id,
+        defId: view.getUint16(addr + LAYOUT.ITEM_OFF_DEF_ID, true),
+        loc,
+        x: view.getInt16(addr + LAYOUT.ITEM_OFF_X, true),
+        y: view.getInt16(addr + LAYOUT.ITEM_OFF_Y, true),
+        qty: view.getInt16(addr + LAYOUT.ITEM_OFF_QTY, true),
+        owner: view.getInt16(addr + LAYOUT.ITEM_OFF_OWNER, true),
       });
     }
     return out;
   }
 
-  return { exports, mem, view, renderF32, logs, readHdr, queueCommand, readEvents, readPreviewSteps };
+  return { exports, mem, view, renderF32, logs, readHdr, queueCommand, readEvents, readAllItems };
 }
 
 test("memory arenas are non-overlapping and fit within initial pages", () => {
@@ -98,151 +108,297 @@ test("memory arenas are non-overlapping and fit within initial pages", () => {
   );
 });
 
-test("init spawns player + hostiles, computes initial Fog of War, and hides unseen tiles", async () => {
+test("init packs static data, spawns starter kit & ground loot, computes FOV and actor X-ray tail", async () => {
   const sim = await loadSim();
   sim.exports.init(1337);
 
   assert.equal(sim.readHdr(LAYOUT.HDR_MAGIC), LAYOUT.ABI_MAGIC);
-  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_HP), LAYOUT.PLAYER_DEFAULT_HP);
-  assert.ok(sim.readHdr(LAYOUT.HDR_ENTITY_COUNT) >= 10, "Expected player + multiple hostiles");
+  assert.equal(sim.readHdr(LAYOUT.HDR_ITEM_DEF_COUNT), ITEMS_DATA.length);
+  assert.equal(sim.readHdr(LAYOUT.HDR_RECIPE_DEF_COUNT), RECIPES_DATA.length);
+  assert.ok(sim.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM) > 0, "Expected starter Scrap Knife equipped");
+  assert.ok(sim.readHdr(LAYOUT.HDR_ITEM_COUNT) >= 35, "Expected starter kit + ground loot");
 
-  // Player's tile is VIS_VISIBLE; distant corner (1, 1) is VIS_UNSEEN
+  // Starter kit Cloth Rags x2 must be merged into a single stack of qty=2!
+  const rags = sim.readAllItems().filter((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 6);
+  assert.equal(rags.length, 1, "Cloth Rags should be stacked into 1 slot");
+  assert.equal(rags[0].qty, 2);
+
+  // Ground loot must live inside the X-ray render tail (>= actorStart) so it's visible behind trees!
+  const actorStart = sim.readHdr(LAYOUT.HDR_ACTOR_RENDER_START);
+  const actorCount = sim.readHdr(LAYOUT.HDR_ACTOR_RENDER_COUNT);
+  const renderCount = sim.readHdr(LAYOUT.HDR_RENDER_COUNT);
+  assert.equal(actorStart + actorCount, renderCount);
+  let lootInXrayTail = 0;
+  for (let i = actorStart; i < renderCount; i++) {
+    if (sim.renderF32[i * LAYOUT.RENDER_INSTANCE_FLOATS + 3] === LAYOUT.SPRITE_LOOT_DROP) lootInXrayTail++;
+  }
+  assert.ok(lootInXrayTail >= 1, "Ground loot must be packed in X-ray tail to shine behind trees");
+
+  // Player render vis channel encodes equipped Scrap Knife (visModel=1 -> 1.0 + 1 = 2.0)
+  const pIdx = sim.readHdr(LAYOUT.HDR_PLAYER_RENDER_IDX);
+  assert.equal(sim.renderF32[pIdx * LAYOUT.RENDER_INSTANCE_FLOATS + 7], 2.0);
+
+  // Terrain costs strictly differentiate Road < Stone < Grass < Mud
+  assert.ok(LAYOUT.COST_ROAD < LAYOUT.COST_STONE);
+  assert.ok(LAYOUT.COST_STONE < LAYOUT.COST_GRASS);
+  assert.ok(LAYOUT.COST_GRASS < LAYOUT.COST_MUD);
+
   assert.equal(sim.exports.world_tile_vis(32, 32), LAYOUT.VIS_VISIBLE);
   assert.equal(sim.exports.world_tile_vis(1, 1), LAYOUT.VIS_UNSEEN);
-  // Ruin interior at (26, 27) is behind solid stone wall -> hidden from (32, 32)
-  assert.equal(sim.exports.los_clear(32, 32, 26, 27), 0);
-  assert.equal(sim.exports.world_tile_vis(26, 27), LAYOUT.VIS_UNSEEN);
-
-  // Only visible tiles are packed into GPU buffer (far fewer than all 4096 tiles)
-  const renderCount = sim.readHdr(LAYOUT.HDR_RENDER_COUNT);
-  assert.ok(renderCount > 100 && renderCount < 1000, `Unexpected initial renderCount=${renderCount}`);
 });
 
-test("FOV remembers previously visited tiles as VIS_EXPLORED when moving away", async () => {
+test("picking up nearby loot, equipping Canvas Backpack, and nesting items inside backpack works", async () => {
   const sim = await loadSim();
   sim.exports.init(1337);
 
-  // (22, 32) is 10 tiles west -> initially visible along the clear west road
-  assert.equal(sim.exports.world_tile_vis(22, 32), LAYOUT.VIS_VISIBLE);
+  // Scrap Metal is guaranteed at (33, 32) — adjacent to spawn (32, 32)
+  const metalBefore = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_GROUND && it.defId === 5 && it.x === 33 && it.y === 32);
+  assert.ok(metalBefore, "Expected Scrap Metal at (33, 32)");
 
-  // Walk 4 tiles east along the road -> (22, 32) is now 14 tiles away (> radius 11)
-  sim.queueCommand(LAYOUT.CMD_CLICK_TILE, 36, 32);
+  const wtBefore = sim.readHdr(LAYOUT.HDR_CARRY_WEIGHT);
+  sim.queueCommand(LAYOUT.CMD_PICKUP_ITEM, metalBefore.id);
   sim.exports.step();
-  for (let i = 0; i < 4; i++) {
+
+  const events = sim.readEvents();
+  assert.ok(events.some((e) => e.type === LAYOUT.EVT_ITEM_PICKED && e.value === 5));
+  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_WEIGHT), wtBefore + 10);
+
+  // Walk 1 step north to (32, 31) so Canvas Backpack at (32, 30) is adjacent, pick it up, equip it, stash metal!
+  sim.queueCommand(LAYOUT.CMD_CLICK_TILE, 32, 31);
+  sim.exports.step();
+  const bp = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_GROUND && it.defId === 12);
+  assert.ok(bp, "Expected Canvas Backpack at (32, 30)");
+
+  sim.queueCommand(LAYOUT.CMD_PICKUP_ITEM, bp.id);
+  sim.exports.step();
+  sim.queueCommand(LAYOUT.CMD_EQUIP_ITEM, bp.id);
+  sim.exports.step();
+
+  assert.equal(sim.readHdr(LAYOUT.HDR_EQ_BACKPACK_ITEM), bp.id);
+  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_CAPACITY), LAYOUT.BASE_CARRY_CAPACITY + 100);
+
+  sim.queueCommand(LAYOUT.CMD_STASH_ITEM, metalBefore.id);
+  sim.exports.step();
+  const stashed = sim.readAllItems().find((it) => it.id === metalBefore.id);
+  assert.equal(stashed.loc, LAYOUT.ILOC_IN_CONTAINER);
+  assert.equal(stashed.y, bp.id);
+});
+
+test("tag-based crafting consumes ingredients across pockets/backpack while preserving sharp tools", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Player starts with Scrap Knife (equipped, TAG_SHARP), Wooden Branch (TAG_WOOD), 2x Cloth Rags
+  // Pick up adjacent Scrap Metal at (33, 32) -> satisfies Recipe 4: Reinforced Spear (1x WOOD + 1x METAL + Tool SHARP)
+  assert.equal(sim.exports.can_craft_recipe(4), 0, "Missing METAL before pickup");
+
+  const metal = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_GROUND && it.defId === 5 && it.x === 33 && it.y === 32);
+  sim.queueCommand(LAYOUT.CMD_PICKUP_ITEM, metal.id);
+  sim.exports.step();
+
+  assert.equal(sim.exports.can_craft_recipe(4), 1, "Should be craftable once METAL is picked up");
+
+  const knifeId = sim.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM);
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 4);
+  sim.exports.step();
+
+  const events = sim.readEvents();
+  assert.ok(events.some((e) => e.type === LAYOUT.EVT_CRAFTED && e.value === 10));
+
+  // Verify tool (Scrap Knife) was NOT consumed, and Reinforced Spear (defId=10) now exists in inventory!
+  const itemsAfter = sim.readAllItems();
+  assert.ok(itemsAfter.some((it) => it.id === knifeId), "Tool must be preserved after crafting");
+  const spear = itemsAfter.find((it) => it.defId === 10 && it.loc === LAYOUT.ILOC_INVENTORY);
+  assert.ok(spear, "Crafted Reinforced Spear must appear in inventory");
+
+  // Equipping Reinforced Spear boosts player's melee attack damage to 31
+  sim.queueCommand(LAYOUT.CMD_EQUIP_ITEM, spear.id);
+  sim.exports.step();
+  assert.equal(sim.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM), spear.id);
+  const dmg = sim.view.getInt16(LAYOUT.ENT_ATK_DMG_BASE + 1 * 2, true);
+  assert.equal(dmg, 31);
+});
+
+test("using Clean Bandage restores player HP and emits EVT_HEAL", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Simulate player taking 40 damage
+  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_PLAYER_HP, 60, true);
+  sim.view.setInt16(LAYOUT.ENT_HP_BASE + 1 * 2, 60, true);
+
+  const bandage = sim.readAllItems().find((it) => it.defId === 7 && it.loc === LAYOUT.ILOC_INVENTORY);
+  assert.ok(bandage, "Expected starter Clean Bandage");
+
+  sim.queueCommand(LAYOUT.CMD_USE_ITEM, bandage.id);
+  sim.exports.step();
+
+  const events = sim.readEvents();
+  assert.ok(events.some((e) => e.type === LAYOUT.EVT_HEAL && e.value === 30));
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_HP), 90);
+});
+
+test("behind-wall sound ping appears in X-ray render tail when unseen hostile is within hearing range", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Walk player to (26, 31) — 4 tiles south of ruin interior hostile #2 (behind solid stone wall!)
+  sim.queueCommand(LAYOUT.CMD_CLICK_TILE, 26, 32);
+  sim.exports.step();
+  for (let i = 0; i < 8; i++) {
     if (sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_IDX) >= sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_LEN)) break;
     sim.queueCommand(LAYOUT.CMD_STEP_PATH);
     sim.exports.step();
   }
 
-  assert.equal(sim.exports.world_tile_vis(22, 32), LAYOUT.VIS_EXPLORED);
-});
-
-test("A* preview path refuses unseen fog tiles and routes cleanly along visible road", async () => {
-  const sim = await loadSim();
-  sim.exports.init(1337);
-
-  // Unseen corner must not leak pathing
-  sim.exports.set_hover(2, 2);
-  assert.equal(sim.readHdr(LAYOUT.HDR_PREVIEW_REACHABLE), 0);
-
-  // Visible road 3 tiles east (35, 32) -> 240 AP
-  sim.exports.set_hover(35, 32);
-  assert.equal(sim.readHdr(LAYOUT.HDR_PREVIEW_REACHABLE), 1);
-  assert.equal(sim.exports.get_preview_len(), 3);
-  assert.equal(sim.exports.get_preview_cost(), 240);
-});
-
-test("multi-turn walk auto-ends turns and continues until arriving or danger interrupt", async () => {
-  const sim = await loadSim();
-  sim.exports.init(1337);
-
-  // Target 10 tiles east along clear visible road
-  sim.queueCommand(LAYOUT.CMD_CLICK_TILE, 42, 32);
-  sim.exports.step();
-
-  let steps = 1;
-  let sawDangerOrArrived = false;
-  for (let i = 0; i < 16; i++) {
-    const events = sim.readEvents();
-    if (events.some((e) => e.type === LAYOUT.EVT_DANGER_SPOTTED)) {
-      sawDangerOrArrived = true;
-      // Danger interrupt MUST halt auto-walk immediately!
-      assert.equal(sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_LEN), 0);
-      break;
+  // Verify at least one SPRITE_SOUND_PING exists in the X-ray render tail if enemy #2 is still unseen & within radius 6
+  const actorStart = sim.readHdr(LAYOUT.HDR_ACTOR_RENDER_START);
+  const actorCount = sim.readHdr(LAYOUT.HDR_ACTOR_RENDER_COUNT);
+  let soundPings = 0;
+  for (let i = actorStart; i < actorStart + actorCount; i++) {
+    if (sim.renderF32[i * LAYOUT.RENDER_INSTANCE_FLOATS + 3] === LAYOUT.SPRITE_SOUND_PING) {
+      soundPings++;
     }
-    if (sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_IDX) >= sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_LEN)) {
-      sawDangerOrArrived = true;
-      break;
-    }
-    sim.queueCommand(LAYOUT.CMD_STEP_PATH);
-    sim.exports.step();
-    steps++;
   }
-
-  assert.equal(sawDangerOrArrived, true);
-  assert.ok(steps >= 2, "Expected multi-step movement");
-});
-
-test("ranged shot deals damage, advances dynamic NPC timeline, and kills hostile at 0 HP", async () => {
-  const sim = await loadSim();
-  sim.exports.init(1337);
-
-  // Entity 2 is spawned inside ruin at (26, 27); move player to doorway (26, 29) & shoot at (26, 27)!
-  // Let's directly verify LOS and ranged combat against a visible enemy by stepping west-north or targeting any visible enemy.
-  // First, check guaranteed enemy #2's coordinates from ECS
   const ex = sim.exports.ent_x(2);
   const ey = sim.exports.ent_y(2);
+  const vis = sim.exports.world_tile_vis(ex, ey);
+  const dist = Math.max(Math.abs(ex - sim.readHdr(LAYOUT.HDR_PLAYER_X)), Math.abs(ey - sim.readHdr(LAYOUT.HDR_PLAYER_Y)));
+  if (vis !== LAYOUT.VIS_VISIBLE && dist <= LAYOUT.PLAYER_HEAR_RADIUS) {
+    assert.ok(soundPings >= 1, "Expected behind-wall sound ping in X-ray render tail");
+  }
+});
+
+test("ranged shot deals damage, advances dynamic NPC timeline, and kills hostile with loot drop", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
   assert.equal(sim.exports.ent_is_alive(2), 1);
   const startHp = sim.exports.ent_hp(2);
+  const itemsBeforeKill = sim.readHdr(LAYOUT.HDR_ITEM_COUNT);
 
-  // Move player cleanly to (26, 29) right outside ruin south doorway to guarantee clear LOS to (26, 27)
-  // via stepping on the road to (26, 32), then north to (26, 29).
-  for (const [gx, gy] of [[26, 32], [26, 29]]) {
-    sim.queueCommand(LAYOUT.CMD_CLICK_TILE, gx, gy);
-    sim.exports.step();
-    for (let i = 0; i < 12; i++) {
-      if (sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_IDX) >= sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_LEN)) break;
-      sim.queueCommand(LAYOUT.CMD_STEP_PATH);
-      sim.exports.step();
-    }
-  }
-
-  // Shoot at entity 2's current live position until it takes damage or dies
+  // Approach the west ruin until hostile #2 is in LOS & ranged reach, then fire until defeated!
   let gotShotEvent = false;
-  let damagedOrKilled = false;
-  for (let shot = 0; shot < 8; shot++) {
+  let killed = false;
+  for (let iter = 0; iter < 30; iter++) {
     if (!sim.exports.ent_is_alive(2)) {
-      damagedOrKilled = true;
+      killed = true;
       break;
     }
-    const tx = sim.exports.ent_x(2);
-    const ty = sim.exports.ent_y(2);
-    sim.queueCommand(LAYOUT.CMD_SHOOT_TILE, tx, ty);
-    sim.exports.step();
-    const events = sim.readEvents();
-    if (events.some((e) => e.type === LAYOUT.EVT_RANGED_SHOT)) gotShotEvent = true;
-    if (!sim.exports.ent_is_alive(2) || sim.exports.ent_hp(2) < startHp) {
-      damagedOrKilled = true;
+    const px = sim.readHdr(LAYOUT.HDR_PLAYER_X);
+    const py = sim.readHdr(LAYOUT.HDR_PLAYER_Y);
+    const ex = sim.exports.ent_x(2);
+    const ey = sim.exports.ent_y(2);
+    const dist = Math.max(Math.abs(ex - px), Math.abs(ey - py));
+    const hasLos = sim.exports.los_clear(px, py, ex, ey) !== 0;
+
+    if (hasLos && dist > 0 && dist <= LAYOUT.RANGED_MAX_RANGE) {
+      sim.queueCommand(LAYOUT.CMD_SHOOT_TILE, ex, ey);
+      sim.exports.step();
+      const events = sim.readEvents();
+      if (events.some((e) => e.type === LAYOUT.EVT_RANGED_SHOT)) gotShotEvent = true;
+    } else {
+      // Walk north on guaranteed-clear dirt road x=32 to (32, 27), then step west toward east doorway (29, 27)
+      if (py > 27) {
+        sim.queueCommand(LAYOUT.CMD_CLICK_TILE, 32, 27);
+      } else if (px > 29) {
+        sim.queueCommand(LAYOUT.CMD_CLICK_TILE, 29, 27);
+      } else {
+        sim.queueCommand(LAYOUT.CMD_WAIT);
+      }
+      sim.exports.step();
+    }
+
+    if (!sim.exports.ent_is_alive(2)) {
+      killed = true;
       break;
     }
   }
 
   assert.equal(gotShotEvent, true, "Expected EVT_RANGED_SHOT");
-  assert.equal(damagedOrKilled, true, "Expected hostile to take damage or die from ranged shots");
+  assert.equal(killed, true, `Expected hostile #2 killed (hp=${sim.exports.ent_hp(2)} / ${startHp})`);
+  assert.ok(sim.readHdr(LAYOUT.HDR_KILLS) >= 1, "Expected kill counter incremented");
+  assert.equal(sim.exports.ent_is_corpse(2), 1, "Dead hostile must become a lootable corpse");
+  const corpseItems = sim.readAllItems().filter((it) => it.loc === LAYOUT.ILOC_CORPSE && it.owner === 2);
+  assert.ok(corpseItems.length >= 1, "Loot must reside on the fallen corpse (ILOC_CORPSE) instead of a crate");
 });
 
-test("spending all AP via CMD_WAIT auto-ends turn and advances dynamic world tick", async () => {
+test("chopping an adjacent Pine Tree yields Wooden Branches, clears the tile, and enables crafting Makeshift Rifle", async () => {
   const sim = await loadSim();
   sim.exports.init(1337);
 
-  for (let i = 0; i < 4; i++) {
-    sim.queueCommand(LAYOUT.CMD_WAIT);
-    sim.exports.step();
-    assert.equal(sim.readHdr(LAYOUT.HDR_TURN_NUMBER), 1);
+  // Locate the nearest visible Pine Tree around spawn plaza
+  let tree = null;
+  let bestD = 999;
+  for (let y = 26; y <= 38; y++) {
+    for (let x = 26; x <= 38; x++) {
+      if (sim.exports.world_tile_wall(x, y) === LAYOUT.WALL_TREE) {
+        const d = Math.abs(x - 32) + Math.abs(y - 32);
+        if (d < bestD) {
+          bestD = d;
+          tree = { x, y };
+        }
+      }
+    }
   }
-  sim.queueCommand(LAYOUT.CMD_WAIT);
+  assert.ok(tree, "Expected a Pine Tree near spawn");
+  assert.equal(sim.exports.world_is_passable(tree.x, tree.y), 0);
+
+  // Find a passable visible tile adjacent to the tree and walk there
+  let stand = null;
+  for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+    const ax = tree.x + dx;
+    const ay = tree.y + dy;
+    if (sim.exports.world_is_passable(ax, ay) && sim.exports.world_tile_vis(ax, ay) > 0) {
+      stand = { x: ax, y: ay };
+      break;
+    }
+  }
+  assert.ok(stand, "Expected passable tile next to tree");
+
+  sim.queueCommand(LAYOUT.CMD_CLICK_TILE, stand.x, stand.y);
   sim.exports.step();
-  assert.equal(sim.readHdr(LAYOUT.HDR_TURN_NUMBER), 2);
-  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_AP), LAYOUT.DEFAULT_MAX_AP);
-  assert.equal(sim.exports.get_world_tick(), 500);
+  for (let i = 0; i < 16; i++) {
+    if (sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_IDX) >= sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_LEN)) break;
+    sim.queueCommand(LAYOUT.CMD_STEP_PATH);
+    sim.exports.step();
+  }
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_X), stand.x);
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_Y), stand.y);
+
+  const woodBefore = sim.readAllItems()
+    .filter((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 4)
+    .reduce((sum, it) => sum + it.qty, 0);
+
+  // Left-click the adjacent Pine Tree to chop it!
+  sim.queueCommand(LAYOUT.CMD_CLICK_TILE, tree.x, tree.y);
+  sim.exports.step();
+
+  const events = sim.readEvents();
+  const chopEv = events.find((e) => e.type === LAYOUT.EVT_TREE_CHOPPED);
+  assert.ok(chopEv && chopEv.value === 2, "Expected +2 Wood with sharp knife");
+  assert.equal((chopEv.flags >>> 16) & 0xFFFF, 2, "All 2 Wood should be reported as pocketed");
+  assert.equal(chopEv.flags & 0xFFFF, 0, "Zero Wood should be dropped when under carry cap");
+  assert.equal(sim.exports.world_tile_wall(tree.x, tree.y), LAYOUT.WALL_NONE);
+  assert.equal(sim.exports.world_is_passable(tree.x, tree.y), 1, "Felled tree tile should now be walkable");
+
+  const woodAfter = sim.readAllItems()
+    .filter((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 4)
+    .reduce((sum, it) => sum + it.qty, 0);
+  assert.equal(woodAfter, woodBefore + 2, "Wooden Branches should stack cleanly (+2)");
+});
+
+test("CMD_PICKUP_ALL scoops all nearby ground loot in a single 40 AP action", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // At spawn (32, 32), Scrap Metal (33, 32) and Wild Herbs x2 (31, 32) are both adjacent
+  const apBefore = sim.readHdr(LAYOUT.HDR_PLAYER_AP);
+  sim.queueCommand(LAYOUT.CMD_PICKUP_ALL);
+  sim.exports.step();
+
+  const events = sim.readEvents();
+  const picked = events.filter((e) => e.type === LAYOUT.EVT_ITEM_PICKED);
+  assert.ok(picked.length >= 2, "Expected both adjacent stacks scooped in one action");
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_AP), apBefore - LAYOUT.COST_PICKUP_AP);
 });

@@ -32,7 +32,7 @@
     (i32.const 0)
   )
 
-  ;; Admissible octile heuristic using COST_MIN_HEUR (80 cardinal, 112 diagonal).
+  ;; Admissible octile heuristic using COST_MIN_HEUR (75 cardinal, 105 diagonal).
   (func $astar_heuristic (param $x i32) (param $y i32) (param $gx i32) (param $gy i32) (result i32)
     (local $dx i32)
     (local $dy i32)
@@ -43,7 +43,7 @@
     (local.set $dmin (call $min_i32 (local.get $dx) (local.get $dy)))
     (local.set $dmax (call $max_i32 (local.get $dx) (local.get $dy)))
     (i32.add
-      (i32.mul (local.get $dmin) (i32.const 112))
+      (i32.mul (local.get $dmin) (i32.const 105))
       (i32.mul (i32.sub (local.get $dmax) (local.get $dmin)) (global.get $COST_MIN_HEUR))
     )
   )

@@ -20,6 +20,13 @@
     (i32.ne (i32.and (call $ent_flags (local.get $id)) (global.get $EFLAG_ALIVE)) (i32.const 0))
   )
 
+  (func $ent_is_corpse (export "ent_is_corpse") (param $id i32) (result i32)
+    (if (i32.or (i32.le_s (local.get $id) (i32.const 0)) (i32.ge_s (local.get $id) (global.get $MAX_ENTITIES)))
+      (then (return (i32.const 0)))
+    )
+    (i32.ne (i32.and (call $ent_flags (local.get $id)) (global.get $EFLAG_CORPSE)) (i32.const 0))
+  )
+
   (func $ent_x (export "ent_x") (param $id i32) (result i32)
     (i32.load16_s (i32.add (global.get $ENT_X_BASE) (i32.shl (local.get $id) (i32.const 1))))
   )
@@ -204,7 +211,13 @@
         (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
       )
       (else
+        ;; Keep dead hostile as a lootable corpse (EFLAG_CORPSE) instead of spawning a crate!
+        (call $ent_set_flags
+          (local.get $id)
+          (i32.or (call $ent_flags (local.get $id)) (global.get $EFLAG_CORPSE))
+        )
         (i32.store (global.get $HDR_KILLS) (i32.add (i32.load (global.get $HDR_KILLS)) (i32.const 1)))
+        (call $items_populate_corpse_loot (local.get $id) (call $ent_kind (local.get $id)) (local.get $x) (local.get $y))
       )
     )
 

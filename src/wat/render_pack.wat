@@ -7,6 +7,8 @@
   (func $reset_render_buffer
     (i32.store (global.get $HDR_RENDER_COUNT) (i32.const 0))
     (i32.store (global.get $HDR_PLAYER_RENDER_IDX) (i32.const -1))
+    (i32.store (global.get $HDR_ACTOR_RENDER_START) (i32.const 0))
+    (i32.store (global.get $HDR_ACTOR_RENDER_COUNT) (i32.const 0))
   )
 
   (func $push_render_instance
@@ -74,6 +76,11 @@
     (local $ey i32)
     (local $kind i32)
     (local $hp_ratio f32)
+    (local $dist i32)
+    (local $actor_start i32)
+    (local $item_id i32)
+    (local $ix i32)
+    (local $iy i32)
 
     (call $reset_render_buffer)
 
@@ -103,16 +110,18 @@
 
                 (if (i32.eq (local.get $terrain) (global.get $TERRAIN_DIRT_ROAD))
                   (then
-                    (local.set $r (select (f32.const 0.42) (f32.const 0.38) (local.get $parity)))
-                    (local.set $g (select (f32.const 0.34) (f32.const 0.31) (local.get $parity)))
-                    (local.set $b (select (f32.const 0.24) (f32.const 0.21) (local.get $parity)))
+                    ;; Fast curated dirt road: warm sandy ochre (75 AP)
+                    (local.set $r (select (f32.const 0.50) (f32.const 0.45) (local.get $parity)))
+                    (local.set $g (select (f32.const 0.40) (f32.const 0.36) (local.get $parity)))
+                    (local.set $b (select (f32.const 0.26) (f32.const 0.23) (local.get $parity)))
                   )
                   (else
                     (if (i32.eq (local.get $terrain) (global.get $TERRAIN_MUD))
                       (then
-                        (local.set $r (select (f32.const 0.26) (f32.const 0.23) (local.get $parity)))
-                        (local.set $g (select (f32.const 0.22) (f32.const 0.19) (local.get $parity)))
-                        (local.set $b (select (f32.const 0.17) (f32.const 0.15) (local.get $parity)))
+                        ;; Heavy dark wet mud/bog (180 AP — clearly distinct from grass & road!)
+                        (local.set $r (select (f32.const 0.20) (f32.const 0.16) (local.get $parity)))
+                        (local.set $g (select (f32.const 0.15) (f32.const 0.12) (local.get $parity)))
+                        (local.set $b (select (f32.const 0.11) (f32.const 0.09) (local.get $parity)))
                       )
                       (else
                         (if (i32.eq (local.get $terrain) (global.get $TERRAIN_STONE_FLOOR))
@@ -188,7 +197,8 @@
       )
     )
 
-    ;; 2. Preview Path waypoint pips (cyan within this turn's AP, amber beyond)
+    ;; 2. Preview Path grounded waypoint & turn-boundary markers
+    ;;    vis = 1.0 (subtle step pip), 2.0 (turn-boundary ring where this turn's AP ends!), 3.0 (final destination ring)
     (local.set $ap (i32.load (global.get $HDR_PLAYER_AP)))
     (local.set $plen (i32.load (global.get $HDR_PREVIEW_LEN)))
     (local.set $i (i32.const 0))
@@ -204,24 +214,47 @@
 
         (if (i32.le_s (local.get $cum) (local.get $ap))
           (then
-            (local.set $r (f32.const 0.25))
-            (local.set $g (f32.const 0.92))
-            (local.set $b (f32.const 0.88))
+            ;; Grounded weathered-teal/sage tone for steps reachable this turn
+            (local.set $r (f32.const 0.44))
+            (local.set $g (f32.const 0.88))
+            (local.set $b (f32.const 0.80))
           )
           (else
-            (local.set $r (f32.const 0.96))
-            (local.set $g (f32.const 0.62))
-            (local.set $b (f32.const 0.20))
+            ;; Grounded warm sandstone-amber tone for future turns
+            (local.set $r (f32.const 0.92))
+            (local.set $g (f32.const 0.64))
+            (local.set $b (f32.const 0.30))
+          )
+        )
+
+        ;; Detect turn boundary (this step fits in remaining AP, next step exceeds remaining AP)
+        (local.set $vis_f (f32.const 1.0))
+        (if (i32.eq (i32.add (local.get $i) (i32.const 1)) (local.get $plen))
+          (then (local.set $vis_f (f32.const 3.0)))
+          (else
+            (if (i32.and
+                  (i32.le_s (local.get $cum) (local.get $ap))
+                  (i32.gt_s
+                    (i32.load16_s
+                      (i32.add
+                        (i32.add (global.get $PREVIEW_PATH_BASE) (i32.mul (i32.add (local.get $i) (i32.const 1)) (global.get $PATH_STEP_STRIDE)))
+                        (global.get $PSTEP_OFF_CUM_COST)
+                      )
+                    )
+                    (local.get $ap)
+                  ))
+              (then (local.set $vis_f (f32.const 2.0)))
+            )
           )
         )
 
         (call $push_render_instance
           (f32.convert_i32_s (local.get $sx))
           (f32.convert_i32_s (local.get $sy))
-          (f32.const 0.12)
+          (f32.const 0.08)
           (f32.convert_i32_s (global.get $SPRITE_PATH_PIP))
           (local.get $r) (local.get $g) (local.get $b)
-          (f32.const 1.0)
+          (local.get $vis_f)
         )
 
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
@@ -243,25 +276,35 @@
             (local.set $b (f32.const 0.28))
           )
           (else
-            (if (i32.load (global.get $HDR_PREVIEW_REACHABLE))
+            (if (i32.eq (i32.load (global.get $HDR_HOVER_WALL)) (global.get $WALL_TREE))
               (then
-                (if (i32.le_s (i32.load (global.get $HDR_PREVIEW_COST)) (local.get $ap))
-                  (then
-                    (local.set $r (f32.const 0.35))
-                    (local.set $g (f32.const 0.95))
-                    (local.set $b (f32.const 0.90))
-                  )
-                  (else
-                    (local.set $r (f32.const 0.96))
-                    (local.set $g (f32.const 0.72))
-                    (local.set $b (f32.const 0.25))
-                  )
-                )
+                ;; Choppable Pine Tree highlight: warm forest-emerald
+                (local.set $r (f32.const 0.45))
+                (local.set $g (f32.const 0.92))
+                (local.set $b (f32.const 0.48))
               )
               (else
-                (local.set $r (f32.const 0.85))
-                (local.set $g (f32.const 0.26))
-                (local.set $b (f32.const 0.26))
+                (if (i32.load (global.get $HDR_PREVIEW_REACHABLE))
+                  (then
+                    (if (i32.le_s (i32.load (global.get $HDR_PREVIEW_COST)) (local.get $ap))
+                      (then
+                        (local.set $r (f32.const 0.44))
+                        (local.set $g (f32.const 0.88))
+                        (local.set $b (f32.const 0.80))
+                      )
+                      (else
+                        (local.set $r (f32.const 0.92))
+                        (local.set $g (f32.const 0.66))
+                        (local.set $b (f32.const 0.30))
+                      )
+                    )
+                  )
+                  (else
+                    (local.set $r (f32.const 0.85))
+                    (local.set $g (f32.const 0.26))
+                    (local.set $b (f32.const 0.26))
+                  )
+                )
               )
             )
           )
@@ -278,7 +321,114 @@
       )
     )
 
-    ;; 4. Visible hostile NPCs (strictly hidden unless their tile is VIS_VISIBLE!)
+    ;; 4. X-Ray Eligible Tail: Ground Loot + Lootable Corpses + Behind-wall Sound Pings + Visible Enemies + Player
+    ;;    Packed contiguously so WebGL2's X-ray pass (gl.depthFunc(gl.GREATER)) reveals
+    ;;    loot, corpses, actors & acoustic pings occluded behind foreground 2.5D walls or trees!
+    (local.set $actor_start (i32.load (global.get $HDR_RENDER_COUNT)))
+    (i32.store (global.get $HDR_ACTOR_RENDER_START) (local.get $actor_start))
+
+    ;; 4a. Ground Loot Drops on visible/explored tiles (visible even behind trees via X-ray pass!)
+    (local.set $item_id (i32.const 1))
+    (block $bi
+      (loop $li
+        (br_if $bi (i32.ge_s (local.get $item_id) (global.get $MAX_ITEMS)))
+        (if (i32.eq (call $item_loc (local.get $item_id)) (global.get $ILOC_GROUND))
+          (then
+            (local.set $ix (call $item_x (local.get $item_id)))
+            (local.set $iy (call $item_y (local.get $item_id)))
+            (local.set $vis_state (call $world_tile_vis (local.get $ix) (local.get $iy)))
+            (if (i32.gt_u (local.get $vis_state) (global.get $VIS_UNSEEN))
+              (then
+                (local.set $vis_f (select (f32.const 1.0) (f32.const 0.42) (i32.eq (local.get $vis_state) (global.get $VIS_VISIBLE))))
+                (call $push_render_instance
+                  (f32.convert_i32_s (local.get $ix))
+                  (f32.convert_i32_s (local.get $iy))
+                  (f32.const 0.22)
+                  (f32.convert_i32_s (global.get $SPRITE_LOOT_DROP))
+                  (f32.const 0.96) (f32.const 0.78) (f32.const 0.26)
+                  (local.get $vis_f)
+                )
+              )
+            )
+          )
+        )
+        (local.set $item_id (i32.add (local.get $item_id) (i32.const 1)))
+        (br $li)
+      )
+    )
+
+    ;; 4b. Fallen Enemy Corpses (vis = 2.0 if unlooted items remain, 1.0 if empty, 0.40 in explored fog)
+    (local.set $id (i32.const 2))
+    (block $bc
+      (loop $lc
+        (br_if $bc (i32.ge_s (local.get $id) (global.get $MAX_ENTITIES)))
+        (if (call $ent_is_corpse (local.get $id))
+          (then
+            (local.set $ex (call $ent_x (local.get $id)))
+            (local.set $ey (call $ent_y (local.get $id)))
+            (local.set $vis_state (call $world_tile_vis (local.get $ex) (local.get $ey)))
+            (if (i32.gt_u (local.get $vis_state) (global.get $VIS_UNSEEN))
+              (then
+                (local.set $vis_f
+                  (select
+                    (select (f32.const 2.0) (f32.const 1.0) (call $corpse_has_loot (local.get $id)))
+                    (f32.const 0.40)
+                    (i32.eq (local.get $vis_state) (global.get $VIS_VISIBLE))
+                  )
+                )
+                (call $push_render_instance
+                  (f32.convert_i32_s (local.get $ex))
+                  (f32.convert_i32_s (local.get $ey))
+                  (f32.const 0.24)
+                  (f32.convert_i32_s (global.get $SPRITE_CORPSE))
+                  (f32.const 0.62) (f32.const 0.24) (f32.const 0.24)
+                  (local.get $vis_f)
+                )
+              )
+            )
+          )
+        )
+        (local.set $id (i32.add (local.get $id) (i32.const 1)))
+        (br $lc)
+      )
+    )
+
+    ;; 4c. Sound / Proximity Sense pings for UNSEEN hostiles lurking close behind walls (dist <= PLAYER_HEAR_RADIUS)
+    (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+    (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+    (local.set $id (i32.const 2))
+    (block $bs
+      (loop $ls
+        (br_if $bs (i32.ge_s (local.get $id) (global.get $MAX_ENTITIES)))
+        (if (call $ent_is_alive (local.get $id))
+          (then
+            (local.set $ex (call $ent_x (local.get $id)))
+            (local.set $ey (call $ent_y (local.get $id)))
+            (if (i32.ne (call $world_tile_vis (local.get $ex) (local.get $ey)) (global.get $VIS_VISIBLE))
+              (then
+                (local.set $dist (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $ex) (local.get $ey)))
+                (if (i32.le_s (local.get $dist) (global.get $PLAYER_HEAR_RADIUS))
+                  (then
+                    (call $push_render_instance
+                      (f32.convert_i32_s (local.get $ex))
+                      (f32.convert_i32_s (local.get $ey))
+                      (f32.const 0.60)
+                      (f32.convert_i32_s (global.get $SPRITE_SOUND_PING))
+                      (f32.const 1.00) (f32.const 0.48) (f32.const 0.22)
+                      (f32.const 1.0)
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+        (local.set $id (i32.add (local.get $id) (i32.const 1)))
+        (br $ls)
+      )
+    )
+
+    ;; 4b. Visible hostile NPCs
     (local.set $id (i32.const 2))
     (block $be
       (loop $le
@@ -347,7 +497,7 @@
       )
     )
 
-    ;; 5. Player actor marker (if alive)
+    ;; 5. Player actor marker (vis encodes 1.0 + visual gear bitmask for held weapons & backpack!)
     (if (call $ent_is_alive (i32.load (global.get $HDR_PLAYER_ID)))
       (then
         (i32.store (global.get $HDR_PLAYER_RENDER_IDX) (i32.load (global.get $HDR_RENDER_COUNT)))
@@ -359,8 +509,12 @@
           (f32.const 0.45)
           (f32.convert_i32_s (global.get $SPRITE_ACTOR_MARKER))
           (f32.const 0.35) (f32.const 0.85) (f32.const 0.98)
-          (f32.const 1.0)
+          (f32.convert_i32_s (i32.add (i32.const 1) (call $player_visual_gear_mask)))
         )
       )
+    )
+    (i32.store
+      (global.get $HDR_ACTOR_RENDER_COUNT)
+      (i32.sub (i32.load (global.get $HDR_RENDER_COUNT)) (local.get $actor_start))
     )
   )

@@ -1,4 +1,5 @@
 import { LAYOUT } from "./generated_layout.js";
+import { packStaticDataToWasm } from "./data_packer.js";
 
 /**
  * Thin typed-array bridge over WASM linear memory.
@@ -56,6 +57,11 @@ export class WasmBridge {
     }
   }
 
+  packGameData(items, recipes) {
+    this._ensureFreshViews();
+    return packStaticDataToWasm(this.memory.buffer, items, recipes);
+  }
+
   init(seed = 1337) {
     this.exports.init(seed | 0);
     this._ensureFreshViews();
@@ -84,6 +90,10 @@ export class WasmBridge {
     this.exports.set_hover(tx | 0, ty | 0);
   }
 
+  canCraftRecipe(recipeId) {
+    return this.exports.can_craft_recipe(recipeId | 0) !== 0;
+  }
+
   readEntity(id) {
     this._ensureFreshViews();
     if (id <= 0 || id >= LAYOUT.MAX_ENTITIES) return null;
@@ -100,6 +110,50 @@ export class WasmBridge {
       kind:      this.view.getUint8(LAYOUT.ENT_KIND_BASE + id),
       renderIdx: this.view.getInt16(LAYOUT.ENT_RENDER_IDX_BASE + id * 2, true),
     };
+  }
+
+  /**
+   * Read all fallen hostile corpses (EFLAG_CORPSE) for looting UI labels.
+   */
+  readCorpses() {
+    this._ensureFreshViews();
+    const out = [];
+    for (let id = 2; id < LAYOUT.MAX_ENTITIES; id++) {
+      const flags = this.view.getUint16(LAYOUT.ENT_FLAGS_BASE + id * 2, true);
+      if ((flags & LAYOUT.EFLAG_CORPSE) === 0) continue;
+      out.push({
+        id,
+        x:    this.view.getInt16(LAYOUT.ENT_X_BASE + id * 2, true),
+        y:    this.view.getInt16(LAYOUT.ENT_Y_BASE + id * 2, true),
+        kind: this.view.getUint8(LAYOUT.ENT_KIND_BASE + id),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Read all active item instances from ITEMS_BASE (including stack qty & corpse owner).
+   */
+  readAllItems() {
+    this._ensureFreshViews();
+    const out = [];
+    for (let id = 1; id < LAYOUT.MAX_ITEMS; id++) {
+      const addr = LAYOUT.ITEMS_BASE + id * LAYOUT.ITEM_INST_STRIDE;
+      const loc = this.view.getUint8(addr + LAYOUT.ITEM_OFF_LOC);
+      if (loc === LAYOUT.ILOC_FREE) continue;
+      out.push({
+        id,
+        defId:  this.view.getUint16(addr + LAYOUT.ITEM_OFF_DEF_ID, true),
+        loc,
+        x:      this.view.getInt16(addr + LAYOUT.ITEM_OFF_X, true),
+        y:      this.view.getInt16(addr + LAYOUT.ITEM_OFF_Y, true),
+        dur:    this.view.getInt16(addr + LAYOUT.ITEM_OFF_DUR, true),
+        maxDur: this.view.getInt16(addr + LAYOUT.ITEM_OFF_MAX_DUR, true),
+        qty:    this.view.getInt16(addr + LAYOUT.ITEM_OFF_QTY, true),
+        owner:  this.view.getInt16(addr + LAYOUT.ITEM_OFF_OWNER, true),
+      });
+    }
+    return out;
   }
 
   queueCommand(type, arg0 = 0, arg1 = 0, arg2 = 0) {
@@ -170,6 +224,8 @@ export class WasmBridge {
     const count = this.readHdr(LAYOUT.HDR_RENDER_COUNT);
     return {
       count,
+      actorStart: this.readHdr(LAYOUT.HDR_ACTOR_RENDER_START),
+      actorCount: this.readHdr(LAYOUT.HDR_ACTOR_RENDER_COUNT),
       data: this.renderF32.subarray(0, count * LAYOUT.RENDER_INSTANCE_FLOATS),
     };
   }

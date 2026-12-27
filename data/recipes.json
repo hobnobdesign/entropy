@@ -1,0 +1,86 @@
+[
+  {
+    "id": 1,
+    "name": "Clean Bandage",
+    "outputDefId": 7,
+    "apCost": 80,
+    "reqTag1": "CLOTH",
+    "reqCount1": 2,
+    "reqTag2": null,
+    "reqCount2": 0,
+    "toolTag": null,
+    "desc": "Wrap 2x [CLOTH] into a sterile bandage (+30 HP)."
+  },
+  {
+    "id": 2,
+    "name": "Herbal Salve",
+    "outputDefId": 8,
+    "apCost": 100,
+    "reqTag1": "HERB",
+    "reqCount1": 1,
+    "reqTag2": "CLOTH",
+    "reqCount2": 1,
+    "toolTag": null,
+    "desc": "Crush [HERB] into [CLOTH] for potent healing (+48 HP)."
+  },
+  {
+    "id": 3,
+    "name": "Scrap Knife",
+    "outputDefId": 1,
+    "apCost": 120,
+    "reqTag1": "METAL",
+    "reqCount1": 1,
+    "reqTag2": "CORDAGE",
+    "reqCount2": 1,
+    "toolTag": null,
+    "desc": "Bind [METAL] with [CORDAGE] into a sharp blade & tool."
+  },
+  {
+    "id": 4,
+    "name": "Reinforced Spear",
+    "outputDefId": 10,
+    "apCost": 150,
+    "reqTag1": "WOOD",
+    "reqCount1": 1,
+    "reqTag2": "METAL",
+    "reqCount2": 1,
+    "toolTag": "SHARP",
+    "desc": "Carve [WOOD] and lash [METAL] tip using any [SHARP] tool."
+  },
+  {
+    "id": 5,
+    "name": "Scrap Crossbow",
+    "outputDefId": 3,
+    "apCost": 180,
+    "reqTag1": "WOOD",
+    "reqCount1": 2,
+    "reqTag2": "CORDAGE",
+    "reqCount2": 1,
+    "toolTag": "SHARP",
+    "desc": "Shape 2x [WOOD] + [CORDAGE] with any [SHARP] tool."
+  },
+  {
+    "id": 6,
+    "name": "Makeshift Rifle",
+    "outputDefId": 11,
+    "apCost": 220,
+    "reqTag1": "METAL",
+    "reqCount1": 2,
+    "reqTag2": "WOOD",
+    "reqCount2": 1,
+    "toolTag": "TOOL",
+    "desc": "Assemble 2x [METAL] + [WOOD] using any [TOOL]."
+  },
+  {
+    "id": 7,
+    "name": "Canvas Backpack",
+    "outputDefId": 12,
+    "apCost": 160,
+    "reqTag1": "CLOTH",
+    "reqCount1": 3,
+    "reqTag2": null,
+    "reqCount2": 0,
+    "toolTag": "SHARP",
+    "desc": "Stitch 3x [CLOTH] using any [SHARP] tool (+100 carry cap)."
+  }
+]

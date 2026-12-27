@@ -1,6 +1,5 @@
 import { LAYOUT } from "./generated_layout.js";
 
-// Isometric tile geometry in world pixels at zoom = 1.0
 export const ISO = Object.freeze({
   TILE_W: 64.0,
   TILE_H: 32.0,
@@ -10,8 +9,10 @@ export const ISO = Object.freeze({
 });
 
 // ---------------------------------------------------------------------------
-// Pass 1: Instanced 2.5D Isometric World Shader
-//   Sprites: 0=Tile, 1=Player, 2=Cursor, 3=Wall, 4=Tree, 5=PathPip, 6=Enemy(+HP bar)
+// Pass 1 (Opaque World) + Pass 1.5 (X-Ray Behind-Wall/Tree Silhouette Pass)
+//   Sprites: 0=Tile, 1=Player(+Held Weapon & Backpack), 2=Cursor(Corner Brackets),
+//            3=Wall, 4=Tree, 5=PathMarker(Dot/TurnRing/Goal), 6=Enemy(+HP bar),
+//            7=LootDrop, 8=SoundPing, 9=Corpse(+Unlooted Glint)
 // ---------------------------------------------------------------------------
 const WORLD_VERT_SRC = `#version 300 es
 precision highp float;
@@ -24,7 +25,7 @@ uniform vec2 uViewport;
 uniform vec3 uCamera; // camX, camY, zoom
 uniform vec3 uIso;    // halfW, halfH, elevH
 
-out vec2 vLocal;      // [-1, +1] inside quad
+out vec2 vLocal;
 out vec3 vColor;
 out float vVis;
 out float vSprite;
@@ -42,26 +43,38 @@ void main() {
   vec2 offset = vec2(0.0, 0.0);
 
   if (sprite > 0.5 && sprite < 1.5) {
-    // 1: SPRITE_ACTOR_MARKER (Player)
+    // 1: Player (extra width so held spears, rifles, crossbows & backpack render cleanly)
     float hop = max(0.0, lz - 0.45) * uIso.z;
-    size = vec2(uIso.x * 0.95, uIso.y * 2.45);
-    offset = vec2(0.0, -uIso.y * 0.85 - hop);
+    size = vec2(uIso.x * 1.48, uIso.y * 2.65);
+    offset = vec2(0.0, -uIso.y * 0.92 - hop);
   } else if (sprite > 2.5 && sprite < 3.5) {
-    // 3: SPRITE_WALL_BLOCK
+    // 3: Stone Wall Block
     size = vec2(uIso.x * 2.0, uIso.y * 4.0);
     offset = vec2(0.0, -uIso.y);
   } else if (sprite > 3.5 && sprite < 4.5) {
-    // 4: SPRITE_TREE
+    // 4: Pine Tree
     size = vec2(uIso.x * 1.65, uIso.y * 4.2);
     offset = vec2(0.0, -uIso.y * 1.15);
   } else if (sprite > 4.5 && sprite < 5.5) {
-    // 5: SPRITE_PATH_PIP
-    size = vec2(uIso.x * 0.72, uIso.y * 0.72);
-  } else if (sprite > 5.5) {
-    // 6: SPRITE_ENEMY_MARKER (Hostile NPC + built-in overhead HP bar)
+    // 5: Grounded Path Step / Turn Boundary / Destination Marker (full tile diamond space)
+    size = vec2(uIso.x * 1.85, uIso.y * 1.85);
+  } else if (sprite > 5.5 && sprite < 6.5) {
+    // 6: Hostile Enemy + HP bar
     float hop = max(0.0, lz - 0.45) * uIso.z;
     size = vec2(uIso.x * 1.05, uIso.y * 2.75);
     offset = vec2(0.0, -uIso.y * 0.95 - hop);
+  } else if (sprite > 6.5 && sprite < 7.5) {
+    // 7: Ground Loot Satchel/Crate
+    size = vec2(uIso.x * 0.92, uIso.y * 1.20);
+    offset = vec2(0.0, -uIso.y * 0.18);
+  } else if (sprite > 7.5 && sprite < 8.5) {
+    // 8: Behind-Wall Sound Ping Ring
+    size = vec2(uIso.x * 1.45, uIso.y * 1.75);
+    offset = vec2(0.0, -uIso.y * 0.35);
+  } else if (sprite > 8.5) {
+    // 9: Fallen Enemy Corpse
+    size = vec2(uIso.x * 1.35, uIso.y * 1.45);
+    offset = vec2(0.0, -uIso.y * 0.05);
   }
 
   vec2 worldPx = vec2(px, py) + offset + aQuad * size;
@@ -84,6 +97,10 @@ void main() {
 const WORLD_FRAG_SRC = `#version 300 es
 precision highp float;
 
+uniform float uXray;
+uniform float uTime;
+uniform float uAiming;
+
 in vec2 vLocal;
 in vec3 vColor;
 in float vVis;
@@ -93,16 +110,23 @@ out vec4 outColor;
 
 vec3 applyFogTint(vec3 col, float vis) {
   if (vis > 0.75) return col;
-  // Explored Fog of War: moody cool desaturated memory tint
   float luma = dot(col, vec3(0.299, 0.587, 0.114));
   vec3 muted = mix(vec3(luma), col, 0.40);
   return muted * vec3(0.38, 0.44, 0.54);
+}
+
+float sdSeg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
+  return length(pa - ba * h);
 }
 
 void main() {
   if (vVis <= 0.01) discard;
 
   vec3 col = vColor;
+  float alpha = 1.0;
+  float scan = 0.82 + 0.18 * sin(gl_FragCoord.y * 1.4 - uTime * 5.0);
 
   if (vSprite < 0.5) {
     // 0: SPRITE_TILE_DIAMOND
@@ -113,31 +137,100 @@ void main() {
     col = applyFogTint(col, vVis);
 
   } else if (vSprite < 1.5) {
-    // 1: SPRITE_ACTOR_MARKER (Player explorer)
+    // 1: SPRITE_ACTOR_MARKER (Player + Visually Held Weapon + Backpack)
     vec2 p = vLocal;
-    vec2 sp = vec2(p.x * 1.45, (p.y - 0.78) * 3.8);
-    if (dot(sp, sp) < 0.45) {
-      col = vec3(0.04, 0.06, 0.08);
+    int gear = max(0, int(vVis + 0.5) - 1);
+    int meleeVis = gear & 7;
+    int rangedVis = (gear >> 3) & 7;
+    int hasBackpack = (gear >> 6) & 1;
+
+    vec2 bp = vec2(p.x * 1.52, p.y);
+    vec2 hp = vec2(bp.x * 1.85, (bp.y + 0.52) * 2.6);
+    float head = dot(hp, hp);
+    float body = abs(bp.x) * 1.55 + abs(bp.y - 0.08) * 1.08;
+    bool inHead = (head < 0.30);
+    bool inBody = (body < 0.72 && bp.y > -0.35 && bp.y < 0.78);
+    bool inPack = (hasBackpack > 0) &&
+                  (p.x > -0.60 && p.x < -0.22 && p.y > -0.20 && p.y < 0.42);
+
+    bool showRanged = (rangedVis > 0) && (uAiming > 0.5 || meleeVis == 0);
+    bool inWepMetal = false;
+    bool inWepWood = false;
+
+    if (showRanged) {
+      if (rangedVis == 1) {
+        float stock = sdSeg(p, vec2(0.18, 0.14), vec2(0.76, -0.06));
+        float bow   = sdSeg(p, vec2(0.46, -0.34), vec2(0.68, 0.24));
+        float bolt  = sdSeg(p, vec2(0.56, 0.01), vec2(0.86, -0.10));
+        inWepWood  = (stock < 0.075 || bow < 0.055);
+        inWepMetal = (bolt < 0.042);
+      } else {
+        float stock  = sdSeg(p, vec2(0.14, 0.18), vec2(0.42, 0.06));
+        float barrel = sdSeg(p, vec2(0.36, 0.08), vec2(0.92, -0.18));
+        inWepWood  = (stock < 0.075);
+        inWepMetal = (barrel < 0.055);
+      }
+    } else if (meleeVis == 1) {
+      float grip  = sdSeg(p, vec2(0.24, 0.20), vec2(0.40, 0.12));
+      float blade = sdSeg(p, vec2(0.40, 0.12), vec2(0.68, -0.14));
+      inWepWood  = (grip < 0.055);
+      inWepMetal = (blade < 0.060);
+    } else if (meleeVis == 2) {
+      float pipe = sdSeg(p, vec2(0.22, 0.30), vec2(0.78, -0.34));
+      inWepWood  = (pipe < 0.070);
+      inWepMetal = (pipe < 0.038);
+    } else if (meleeVis == 3) {
+      float shaft = sdSeg(p, vec2(0.28, 0.72), vec2(0.64, -0.56));
+      float tip   = sdSeg(p, vec2(0.64, -0.56), vec2(0.76, -0.94));
+      inWepWood  = (shaft < 0.055);
+      inWepMetal = (tip < 0.075);
+    } else if (meleeVis == 4) {
+      float grip  = sdSeg(p, vec2(0.24, 0.22), vec2(0.42, 0.10));
+      float blade = sdSeg(p, vec2(0.44, 0.06), vec2(0.76, -0.26));
+      inWepWood  = (grip < 0.055);
+      inWepMetal = (blade < 0.115);
+    }
+
+    if (uXray > 0.5) {
+      if (!inHead && !inBody && !inPack && !inWepMetal && !inWepWood) discard;
+      col = mix(vec3(0.25, 0.92, 1.0), vec3(0.88, 1.0, 1.0), (inWepMetal || inWepWood) ? 0.65 : 0.25) * scan;
+      alpha = 0.65;
     } else {
-      vec2 hp = vec2(p.x * 1.85, (p.y + 0.52) * 2.6);
-      float head = dot(hp, hp);
-      float body = abs(p.x) * 1.55 + abs(p.y - 0.08) * 1.08;
-      if (head < 0.30) {
-        float shade = 1.08 - p.x * 0.25 - (p.y + 0.52) * 0.2;
+      vec2 sp = vec2(bp.x * 1.45, (bp.y - 0.78) * 3.8);
+      if (inWepMetal) {
+        col = (meleeVis == 2 && !showRanged) ? vec3(0.76, 0.45, 0.32) : vec3(0.86, 0.93, 0.98);
+      } else if (inWepWood) {
+        col = (meleeVis == 2 && !showRanged) ? vec3(0.56, 0.30, 0.20) : vec3(0.64, 0.43, 0.24);
+      } else if (inHead) {
+        float shade = 1.08 - bp.x * 0.25 - (bp.y + 0.52) * 0.2;
         col = vec3(0.92, 0.96, 1.0) * shade;
-      } else if (body < 0.72 && p.y > -0.35 && p.y < 0.78) {
-        float shade = 1.0 - p.x * 0.28 - p.y * 0.18;
+      } else if (inBody) {
+        float shade = 1.0 - bp.x * 0.28 - bp.y * 0.18;
         float rim = smoothstep(0.56, 0.72, body);
         col = mix(col * shade, vec3(0.95, 1.0, 1.0), rim * 0.25);
+      } else if (inPack) {
+        bool strap = (p.y > 0.02 && p.y < 0.12);
+        col = strap ? vec3(0.82, 0.68, 0.42) : vec3(0.58, 0.45, 0.27);
+      } else if (dot(sp, sp) < 0.45) {
+        col = vec3(0.04, 0.06, 0.08);
       } else {
         discard;
       }
     }
 
   } else if (vSprite < 2.5) {
-    // 2: SPRITE_CURSOR_RING
+    // 2: SPRITE_CURSOR_RING — grounded tactical corner brackets + subtle soft tile projection
     float d = abs(vLocal.x) + abs(vLocal.y);
-    if (d > 1.0 || d < 0.78) discard;
+    if (d > 1.0) discard;
+    bool inBracket = (d > 0.84) && (abs(vLocal.x) > 0.52 || abs(vLocal.y) > 0.52);
+    if (inBracket) {
+      float pulse = 0.85 + 0.15 * sin(uTime * 5.0);
+      col = mix(col, vec3(1.0), 0.22);
+      alpha = 0.82 * pulse;
+    } else {
+      // Soft atmospheric ground wash so cursor feels projected onto the soil
+      alpha = 0.13 * smoothstep(0.0, 1.0, d);
+    }
 
   } else if (vSprite < 3.5) {
     // 3: SPRITE_WALL_BLOCK
@@ -172,79 +265,230 @@ void main() {
     vec2 sp = vec2(x * 1.15, (y - 0.82) * 3.8);
     bool inShadow = (dot(sp, sp) < 0.55);
 
-    if (inTop)      col = col * ((x < 0.0 ? 1.14 : 0.78) * (1.05 - t1 * 0.18));
-    else if (inBot) col = col * ((x < 0.0 ? 0.96 : 0.66) * (1.02 - t2 * 0.16));
+    if (inTop)        col = col * ((x < 0.0 ? 1.14 : 0.78) * (1.05 - t1 * 0.18));
+    else if (inBot)   col = col * ((x < 0.0 ? 0.96 : 0.66) * (1.02 - t2 * 0.16));
     else if (inTrunk) col = vec3(0.34, 0.23, 0.15) * (x < 0.0 ? 1.05 : 0.75);
     else if (inShadow) col = vec3(0.05, 0.09, 0.06);
     else discard;
     col = applyFogTint(col, vVis);
 
   } else if (vSprite < 5.5) {
-    // 5: SPRITE_PATH_PIP
+    // 5: SPRITE_PATH_PIP — subtle grounded step dot (vis=1), turn-boundary ring (vis=2), destination reticle (vis=3)
     float d = abs(vLocal.x) + abs(vLocal.y);
-    if (d > 0.72) discard;
-    if (d > 0.50) col = vec3(0.04, 0.08, 0.10);
-    else          col = mix(vec3(1.0), col, 0.65);
+    if (vVis < 1.5) {
+      // Understated grounded waypoint dot (blends cleanly with ground chevrons)
+      if (d > 0.22) discard;
+      alpha = 0.52 * (1.0 - smoothstep(0.10, 0.22, d));
+      col = mix(col, vec3(1.0), 0.25);
+    } else if (vVis < 2.5) {
+      // Turn-boundary ground diamond ring: shows exact tile where Turn 1 pauses!
+      if (d > 0.62 || d < 0.44) discard;
+      float pulse = 0.80 + 0.20 * sin(uTime * 4.0);
+      col = mix(col, vec3(1.0, 0.95, 0.78), 0.35);
+      alpha = 0.82 * pulse;
+    } else {
+      // Destination grounded reticle: crisp inner ring + gentle center dot
+      bool ring = (d >= 0.36 && d <= 0.50);
+      bool dotC = (d <= 0.14);
+      if (!ring && !dotC) discard;
+      col = mix(col, vec3(1.0), 0.30);
+      alpha = ring ? 0.78 : 0.85;
+    }
 
-  } else {
-    // 6: SPRITE_ENEMY_MARKER (Hostile silhouette + built-in overhead HP bar)
+  } else if (vSprite < 6.5) {
+    // 6: SPRITE_ENEMY_MARKER
     vec2 p = vLocal;
     float hpRatio = clamp((vVis - 0.50) * 2.0, 0.0, 1.0);
+    vec2 hp = vec2(p.x * 1.9, (p.y + 0.42) * 2.8);
+    float head = dot(hp, hp);
+    float body = abs(p.x) * 1.32 + abs(p.y - 0.16) * 1.02;
 
-    // Overhead HP bar in y in [-0.96 .. -0.80], x in [-0.68 .. +0.68]
-    if (p.y >= -0.96 && p.y <= -0.80 && abs(p.x) <= 0.68) {
+    if (uXray > 0.5) {
+      if (head >= 0.30 && !(body < 0.78 && p.y > -0.26 && p.y < 0.80)) discard;
+      col = mix(vec3(1.0, 0.28, 0.24), vec3(1.0, 0.75, 0.35), smoothstep(0.45, 0.78, body)) * scan;
+      alpha = 0.66;
+    } else if (p.y >= -0.96 && p.y <= -0.80 && abs(p.x) <= 0.68) {
       bool border = (p.y < -0.93 || p.y > -0.83 || abs(p.x) > 0.63);
-      if (border) {
-        col = vec3(0.05, 0.05, 0.06);
-      } else {
+      if (border) col = vec3(0.05, 0.05, 0.06);
+      else {
         float barX = (p.x + 0.63) / 1.26;
-        if (barX <= hpRatio) {
-          col = mix(vec3(0.95, 0.22, 0.20), vec3(0.30, 0.92, 0.42), hpRatio);
-        } else {
-          col = vec3(0.18, 0.10, 0.12);
-        }
+        col = (barX <= hpRatio) ? mix(vec3(0.95, 0.22, 0.20), vec3(0.30, 0.92, 0.42), hpRatio) : vec3(0.18, 0.10, 0.12);
       }
     } else {
-      // Contact shadow
       vec2 sp = vec2(p.x * 1.4, (p.y - 0.80) * 4.0);
-      if (dot(sp, sp) < 0.48) {
-        col = vec3(0.05, 0.03, 0.04);
-      } else {
-        // Broad armored/hooded hostile silhouette
-        vec2 hp = vec2(p.x * 1.9, (p.y + 0.42) * 2.8);
-        float head = dot(hp, hp);
-        float body = abs(p.x) * 1.32 + abs(p.y - 0.16) * 1.02;
-        if (head < 0.28) {
-          // Glowing visor/eyes accent
-          if (abs(p.y + 0.42) < 0.05 && abs(p.x) < 0.18) {
-            col = vec3(1.0, 0.92, 0.45);
-          } else {
-            col = vec3(0.24, 0.18, 0.20) * (1.1 - p.x * 0.3);
-          }
-        } else if (body < 0.76 && p.y > -0.26 && p.y < 0.80) {
-          float shade = 1.0 - p.x * 0.30 - p.y * 0.18;
-          float rim = smoothstep(0.60, 0.76, body);
-          col = mix(col * shade, vec3(1.0, 0.82, 0.70), rim * 0.22);
-        } else {
-          discard;
-        }
+      if (dot(sp, sp) < 0.48) col = vec3(0.05, 0.03, 0.04);
+      else if (head < 0.28) {
+        if (abs(p.y + 0.42) < 0.05 && abs(p.x) < 0.18) col = vec3(1.0, 0.92, 0.45);
+        else col = vec3(0.24, 0.18, 0.20) * (1.1 - p.x * 0.3);
+      } else if (body < 0.76 && p.y > -0.26 && p.y < 0.80) {
+        float shade = 1.0 - p.x * 0.30 - p.y * 0.18;
+        float rim = smoothstep(0.60, 0.76, body);
+        col = mix(col * shade, vec3(1.0, 0.82, 0.70), rim * 0.22);
+      } else discard;
+    }
+
+  } else if (vSprite < 7.5) {
+    // 7: SPRITE_LOOT_DROP — golden salvage crate (X-ray visible behind trees/walls!)
+    vec2 p = vLocal;
+    float box = max(abs(p.x) * 1.30, abs(p.y - 0.15) * 1.50);
+    if (box > 0.74) discard;
+    if (uXray > 0.5) {
+      float rim = smoothstep(0.45, 0.74, box);
+      col = mix(vec3(1.0, 0.82, 0.24), vec3(1.0, 0.98, 0.75), rim) * scan;
+      alpha = 0.76;
+    } else {
+      if (box > 0.60) col = vec3(0.26, 0.18, 0.07);
+      else {
+        float clasp = (abs(p.x) < 0.15 && abs(p.y - 0.08) < 0.15) ? 1.0 : 0.0;
+        float shade = (p.y < 0.05) ? 1.15 : 0.82;
+        col = mix(col * shade, vec3(1.0, 0.96, 0.72), clasp);
       }
+      col = applyFogTint(col, vVis);
+    }
+
+  } else if (vSprite < 8.5) {
+    // 8: SPRITE_SOUND_PING — pulsing acoustic radar ring behind walls
+    vec2 p = vLocal;
+    float r = length(vec2(p.x, p.y * 1.35));
+    float pulse = fract(uTime * 0.95);
+    float ring1 = abs(r - (0.20 + pulse * 0.72));
+    float ring2 = abs(r - (0.20 + fract(pulse + 0.5) * 0.72));
+    float core = step(r, 0.20);
+    if (ring1 > 0.09 && ring2 > 0.09 && core < 0.5) discard;
+    float fade = (core > 0.5) ? 0.92 : (1.0 - r * 0.85);
+    col = mix(vec3(1.0, 0.42, 0.18), vec3(1.0, 0.85, 0.42), core);
+    alpha = clamp(fade, 0.25, 0.92);
+
+  } else {
+    // 9: SPRITE_CORPSE — fallen hostile body + pulsing golden glint while unlooted
+    vec2 p = vLocal;
+    bool hasLoot = (vVis > 1.5);
+    vec2 torso = vec2(p.x * 1.18, (p.y - 0.22) * 2.55);
+    vec2 head  = vec2((p.x + 0.52) * 3.0, (p.y - 0.14) * 3.2);
+    bool inBody = (dot(torso, torso) < 0.46 || dot(head, head) < 0.26);
+
+    float pulse = 0.75 + 0.25 * sin(uTime * 4.5);
+    float glint = abs(p.x) * 3.8 + abs(p.y + 0.36) * 2.6;
+    bool inGlint = hasLoot && (glint < 0.55 * pulse);
+
+    if (uXray > 0.5) {
+      if (!inBody && !inGlint) discard;
+      col = (inGlint ? vec3(1.0, 0.88, 0.30) : vec3(0.95, 0.45, 0.35)) * scan;
+      alpha = inGlint ? 0.85 : 0.62;
+    } else if (inGlint) {
+      col = mix(vec3(1.0, 0.82, 0.22), vec3(1.0, 1.0, 0.82), 1.0 - glint);
+    } else if (inBody) {
+      float edge = smoothstep(0.32, 0.46, dot(torso, torso));
+      col = mix(col * 0.85, vec3(0.18, 0.08, 0.09), edge);
+      col = applyFogTint(col, min(vVis, 1.0));
+    } else {
+      discard;
     }
   }
 
-  outColor = vec4(col, 1.0);
+  outColor = vec4(col, alpha);
 }
 `;
 
 // ---------------------------------------------------------------------------
-// Pass 2: Thick Isometric Ribbon Shader (path lines, LOS targeting laser, projectiles)
+// Pass 2: Ground-Plane Isometric Path Shader (depth-sorted UNDER walls, trees & actors!)
+//   Projects flat onto the 2:1 isometric ground plane with animated directional chevrons.
 // ---------------------------------------------------------------------------
-const LINE_VERT_SRC = `#version 300 es
+const GROUND_PATH_VERT_SRC = `#version 300 es
 precision highp float;
 
-layout(location = 0) in vec2 aSegQuad;   // x in [0, 1], y in [-1, +1]
-layout(location = 1) in vec4 aEndpoints; // x0, y0, x1, y1 (in tile coords)
-layout(location = 2) in vec4 aColor;     // r, g, b, alpha
+layout(location = 0) in vec2 aSegQuad;    // x in [0, 1] along segment, y in [-1, +1] across width
+layout(location = 1) in vec4 aEndpoints;  // x0, y0, x1, y1 in world tile space
+layout(location = 2) in vec4 aColor;      // r, g, b, alpha
+layout(location = 3) in vec2 aDistRange;  // cumulative tile distance [d0, d1]
+
+uniform vec2 uViewport;
+uniform vec3 uCamera;
+uniform vec3 uIso;
+
+out float vDist;
+out float vCross;
+out vec4 vColor;
+
+void main() {
+  vec2 p0 = aEndpoints.xy;
+  vec2 p1 = aEndpoints.zw;
+  vec2 diff = p1 - p0;
+  float len = max(length(diff), 0.0001);
+  vec2 dir = diff / len;
+  vec2 perp = vec2(-dir.y, dir.x);
+
+  // Ribbon width defined in WORLD TILE SPACE -> natural 2:1 isometric ground foreshortening!
+  float halfWidthTiles = 0.17;
+  vec2 tilePos = mix(p0, p1, aSegQuad.x) + perp * (aSegQuad.y * halfWidthTiles);
+
+  vec2 worldPx = vec2(
+    (tilePos.x - tilePos.y) * uIso.x,
+    (tilePos.x + tilePos.y) * uIso.y
+  );
+  vec2 screenRel = (worldPx - uCamera.xy) * uCamera.z;
+
+  vec2 ndc;
+  ndc.x = screenRel.x / (uViewport.x * 0.5);
+  ndc.y = -screenRel.y / (uViewport.y * 0.5);
+
+  // Exact world ground-plane depth (layer_z = 0.09: above floor 0.00, UNDER walls/trees/actors!)
+  float depth = 0.5 - ((tilePos.x + tilePos.y) * 0.002 + 0.09 * 0.0008);
+
+  gl_Position = vec4(ndc, depth, 1.0);
+  vDist = mix(aDistRange.x, aDistRange.y, aSegQuad.x);
+  vCross = aSegQuad.y;
+  vColor = aColor;
+}
+`;
+
+const GROUND_PATH_FRAG_SRC = `#version 300 es
+precision highp float;
+
+uniform float uTime;
+uniform float uGhost; // 0.0 = grounded visible trail, 1.0 = subtle occluded ghost behind walls/trees
+
+in float vDist;
+in float vCross;
+in vec4 vColor;
+out vec4 outColor;
+
+void main() {
+  float absC = abs(vCross);
+  // Smooth fade emerging from underneath the explorer's boots
+  float footFade = smoothstep(0.08, 0.48, vDist);
+
+  // Animated marching directional chevrons flowing forward along the ground
+  float phase = fract((vDist - absC * 0.28) * 1.85 - uTime * 1.9);
+  float chevron = smoothstep(0.18, 0.42, phase) * (1.0 - smoothstep(0.58, 0.86, phase));
+
+  // Soft feathered ribbon cross-section (organic ground glow, never hard neon edges)
+  float softRibbon = 1.0 - smoothstep(0.20, 1.0, absC);
+  float centerCore = 1.0 - smoothstep(0.0, 0.55, absC);
+
+  float pattern = mix(0.22 * softRibbon, 1.0 * softRibbon, chevron);
+  vec3 col = mix(vColor.rgb * 0.82, mix(vColor.rgb, vec3(1.0, 0.98, 0.92), 0.38), chevron * centerCore);
+  float alpha = vColor.a * footFade * pattern;
+
+  if (uGhost > 0.5) {
+    // Behind walls/trees: restrained dotted hint so foreground structures still feel solid!
+    alpha *= 0.24 * chevron;
+  }
+
+  if (alpha <= 0.015) discard;
+  outColor = vec4(col, alpha);
+}
+`;
+
+// ---------------------------------------------------------------------------
+// Pass 3: Aerial Combat Lines (shoulder-height targeting laser & flying projectile bolts)
+// ---------------------------------------------------------------------------
+const AERIAL_LINE_VERT_SRC = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aSegQuad;
+layout(location = 1) in vec4 aEndpoints;
+layout(location = 2) in vec4 aColor;
 
 uniform vec2 uViewport;
 uniform vec3 uCamera;
@@ -254,17 +498,17 @@ uniform float uLineWidth;
 out vec2 vSegUv;
 out vec4 vColor;
 
-vec2 isoToScreenRel(vec2 tile) {
+vec2 isoToAerialScreenRel(vec2 tile) {
   vec2 worldPx = vec2(
     (tile.x - tile.y) * uIso.x,
-    (tile.x + tile.y) * uIso.y
+    (tile.x + tile.y) * uIso.y - uIso.y * 0.72
   );
   return (worldPx - uCamera.xy) * uCamera.z;
 }
 
 void main() {
-  vec2 p0 = isoToScreenRel(aEndpoints.xy);
-  vec2 p1 = isoToScreenRel(aEndpoints.zw);
+  vec2 p0 = isoToAerialScreenRel(aEndpoints.xy);
+  vec2 p1 = isoToAerialScreenRel(aEndpoints.zw);
   vec2 diff = p1 - p0;
   float len = max(length(diff), 0.0001);
   vec2 dir = diff / len;
@@ -283,7 +527,7 @@ void main() {
 }
 `;
 
-const LINE_FRAG_SRC = `#version 300 es
+const AERIAL_LINE_FRAG_SRC = `#version 300 es
 precision highp float;
 
 in vec2 vSegUv;
@@ -292,7 +536,7 @@ out vec4 outColor;
 
 void main() {
   float edge = abs(vSegUv.y);
-  float alpha = vColor.a * (1.0 - smoothstep(0.58, 1.0, edge));
+  float alpha = vColor.a * (1.0 - smoothstep(0.55, 1.0, edge));
   vec3 col = mix(vec3(1.0), vColor.rgb, smoothstep(0.0, 0.55, edge));
   outColor = vec4(col, alpha);
 }
@@ -327,7 +571,9 @@ function createProgram(gl, vertSrc, fragSrc) {
   return prog;
 }
 
-const MAX_OVERLAY_SEGS = LAYOUT.PATH_MAX_STEPS + 32;
+const MAX_GROUND_SEGS = LAYOUT.PATH_MAX_STEPS;
+const GROUND_SEG_FLOATS = 10; // x0,y0,x1,y1, r,g,b,a, d0,d1
+const MAX_AERIAL_SEGS = 48;
 
 export class IsoRenderer {
   constructor(canvas) {
@@ -341,38 +587,47 @@ export class IsoRenderer {
     this.viewW = 1;
     this.viewH = 1;
     this.instanceCount = 0;
-    this.overlaySegCount = 0;
+    this.actorStart = 0;
+    this.actorCount = 0;
+    this.groundSegCount = 0;
+    this.aerialSegCount = 0;
 
     this._patch3F = new Float32Array(3);
-    this._overlayBuf = new Float32Array(MAX_OVERLAY_SEGS * 8);
+    this._groundSegBuf = new Float32Array(MAX_GROUND_SEGS * GROUND_SEG_FLOATS);
+    this._aerialSegBuf = new Float32Array(MAX_AERIAL_SEGS * 8);
 
     this.worldProg = createProgram(gl, WORLD_VERT_SRC, WORLD_FRAG_SRC);
     this.uWorldViewport = gl.getUniformLocation(this.worldProg, "uViewport");
     this.uWorldCamera   = gl.getUniformLocation(this.worldProg, "uCamera");
     this.uWorldIso      = gl.getUniformLocation(this.worldProg, "uIso");
+    this.uWorldXray     = gl.getUniformLocation(this.worldProg, "uXray");
+    this.uWorldTime     = gl.getUniformLocation(this.worldProg, "uTime");
+    this.uWorldAiming   = gl.getUniformLocation(this.worldProg, "uAiming");
 
-    this.lineProg = createProgram(gl, LINE_VERT_SRC, LINE_FRAG_SRC);
-    this.uLineViewport = gl.getUniformLocation(this.lineProg, "uViewport");
-    this.uLineCamera   = gl.getUniformLocation(this.lineProg, "uCamera");
-    this.uLineIso      = gl.getUniformLocation(this.lineProg, "uIso");
-    this.uLineWidth    = gl.getUniformLocation(this.lineProg, "uLineWidth");
+    this.groundPathProg = createProgram(gl, GROUND_PATH_VERT_SRC, GROUND_PATH_FRAG_SRC);
+    this.uGpViewport = gl.getUniformLocation(this.groundPathProg, "uViewport");
+    this.uGpCamera   = gl.getUniformLocation(this.groundPathProg, "uCamera");
+    this.uGpIso      = gl.getUniformLocation(this.groundPathProg, "uIso");
+    this.uGpTime     = gl.getUniformLocation(this.groundPathProg, "uTime");
+    this.uGpGhost    = gl.getUniformLocation(this.groundPathProg, "uGhost");
+
+    this.aerialProg = createProgram(gl, AERIAL_LINE_VERT_SRC, AERIAL_LINE_FRAG_SRC);
+    this.uAeViewport = gl.getUniformLocation(this.aerialProg, "uViewport");
+    this.uAeCamera   = gl.getUniformLocation(this.aerialProg, "uCamera");
+    this.uAeIso      = gl.getUniformLocation(this.aerialProg, "uIso");
+    this.uAeWidth    = gl.getUniformLocation(this.aerialProg, "uLineWidth");
 
     this._initWorldBuffers();
-    this._initLineBuffers();
+    this._initPathBuffers();
     this.resize();
   }
 
   _initWorldBuffers() {
     const gl = this.gl;
-    this.worldVao = gl.createVertexArray();
-    gl.bindVertexArray(this.worldVao);
-
     const quadVerts = new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]);
     this.quadVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVbo);
     gl.bufferData(gl.ARRAY_BUFFER, quadVerts, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
     this.instanceVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
@@ -383,10 +638,29 @@ export class IsoRenderer {
     );
 
     const stride = LAYOUT.RENDER_INSTANCE_STRIDE;
+
+    this.worldVao = gl.createVertexArray();
+    gl.bindVertexArray(this.worldVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 4, gl.FLOAT, false, stride, 0);
     gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 16);
+    gl.vertexAttribDivisor(2, 1);
 
+    this.xrayVao = gl.createVertexArray();
+    gl.bindVertexArray(this.xrayVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, stride, 0);
+    gl.vertexAttribDivisor(1, 1);
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 16);
     gl.vertexAttribDivisor(2, 1);
@@ -394,29 +668,52 @@ export class IsoRenderer {
     gl.bindVertexArray(null);
   }
 
-  _initLineBuffers() {
+  _initPathBuffers() {
     const gl = this.gl;
-    this.lineVao = gl.createVertexArray();
-    gl.bindVertexArray(this.lineVao);
-
     const segVerts = new Float32Array([0.0, -1.0, 1.0, -1.0, 0.0, 1.0, 1.0, 1.0]);
-    this.lineQuadVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.lineQuadVbo);
+    this.segQuadVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.segQuadVbo);
     gl.bufferData(gl.ARRAY_BUFFER, segVerts, gl.STATIC_DRAW);
+
+    // Ground path VAO (stride 40 bytes = 10 floats)
+    this.groundPathVao = gl.createVertexArray();
+    gl.bindVertexArray(this.groundPathVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.segQuadVbo);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-    this.lineSegVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.lineSegVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, this._overlayBuf.byteLength, gl.DYNAMIC_DRAW);
+    this.groundSegVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.groundSegVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, this._groundSegBuf.byteLength, gl.DYNAMIC_DRAW);
 
-    const stride = 8 * 4;
+    const gStride = GROUND_SEG_FLOATS * 4;
     gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, stride, 0);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, gStride, 0);
     gl.vertexAttribDivisor(1, 1);
-
     gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 16);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, gStride, 16);
+    gl.vertexAttribDivisor(2, 1);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, gStride, 32);
+    gl.vertexAttribDivisor(3, 1);
+
+    // Aerial laser/tracer VAO (stride 32 bytes = 8 floats)
+    this.aerialVao = gl.createVertexArray();
+    gl.bindVertexArray(this.aerialVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.segQuadVbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    this.aerialSegVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.aerialSegVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, this._aerialSegBuf.byteLength, gl.DYNAMIC_DRAW);
+
+    const aStride = 8 * 4;
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, aStride, 0);
+    gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, aStride, 16);
     gl.vertexAttribDivisor(2, 1);
 
     gl.bindVertexArray(null);
@@ -441,18 +738,27 @@ export class IsoRenderer {
     this.camera.y = (tx + ty) * ISO.HALF_H;
   }
 
-  uploadInstances(float32Slice, count) {
+  uploadInstances(float32Slice, count, actorStart = 0, actorCount = 0) {
     const gl = this.gl;
     this.instanceCount = count;
+    this.actorStart = actorStart;
+    this.actorCount = actorCount;
     if (count === 0) return;
+
     gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, float32Slice);
+
+    if (actorCount > 0) {
+      const stride = LAYOUT.RENDER_INSTANCE_STRIDE;
+      const baseByte = actorStart * stride;
+      gl.bindVertexArray(this.xrayVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, stride, baseByte);
+      gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, baseByte + 16);
+      gl.bindVertexArray(null);
+    }
   }
 
-  /**
-   * Patch ONLY the first 3 floats (world_x, world_y, layer_z) of any entity's GPU slot
-   * for zero-allocation 60fps walk tweening of both the player and visible enemies.
-   */
   patchInstancePos(renderIdx, wx, wy, lz) {
     if (renderIdx < 0 || renderIdx >= this.instanceCount) return;
     this._patch3F[0] = wx;
@@ -460,22 +766,47 @@ export class IsoRenderer {
     this._patch3F[2] = lz;
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
-    gl.bufferSubData(
-      gl.ARRAY_BUFFER,
-      renderIdx * LAYOUT.RENDER_INSTANCE_STRIDE,
-      this._patch3F
-    );
+    gl.bufferSubData(gl.ARRAY_BUFFER, renderIdx * LAYOUT.RENDER_INSTANCE_STRIDE, this._patch3F);
   }
 
   /**
-   * Upload combined overlay line segments: hover path (or targeting laser) + active combat tracers.
+   * Upload grounded world-space path segments ({ x0, y0, x1, y1, r, g, b, a, d0, d1 }).
    */
-  uploadOverlayLines(segments) {
-    const count = Math.min(segments.length, MAX_OVERLAY_SEGS);
-    this.overlaySegCount = count;
+  uploadGroundPath(segments) {
+    const count = Math.min(segments.length, MAX_GROUND_SEGS);
+    this.groundSegCount = count;
     if (count === 0) return;
 
-    const buf = this._overlayBuf;
+    const buf = this._groundSegBuf;
+    for (let i = 0; i < count; i++) {
+      const s = segments[i];
+      const base = i * GROUND_SEG_FLOATS;
+      buf[base + 0] = s.x0;
+      buf[base + 1] = s.y0;
+      buf[base + 2] = s.x1;
+      buf[base + 3] = s.y1;
+      buf[base + 4] = s.r;
+      buf[base + 5] = s.g;
+      buf[base + 6] = s.b;
+      buf[base + 7] = s.a;
+      buf[base + 8] = s.d0;
+      buf[base + 9] = s.d1;
+    }
+
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.groundSegVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, buf.subarray(0, count * GROUND_SEG_FLOATS));
+  }
+
+  /**
+   * Upload shoulder-height aerial combat lines (targeting laser + projectile bolts).
+   */
+  uploadAerialLines(segments) {
+    const count = Math.min(segments.length, MAX_AERIAL_SEGS);
+    this.aerialSegCount = count;
+    if (count === 0) return;
+
+    const buf = this._aerialSegBuf;
     for (let i = 0; i < count; i++) {
       const s = segments[i];
       const base = i * 8;
@@ -490,7 +821,7 @@ export class IsoRenderer {
     }
 
     const gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.lineSegVbo);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.aerialSegVbo);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, buf.subarray(0, count * 8));
   }
 
@@ -516,39 +847,82 @@ export class IsoRenderer {
     };
   }
 
-  render() {
+  render(timeSec = 0, aiming = false) {
     const gl = this.gl;
     gl.clearColor(0.035, 0.045, 0.056, 1.0);
+    gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     if (this.instanceCount > 0) {
-      gl.disable(gl.BLEND);
+      // Pass 1: Standard depth-sorted 2.5D isometric world
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
+      gl.depthMask(true);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
       gl.useProgram(this.worldProg);
       gl.uniform2f(this.uWorldViewport, this.viewW, this.viewH);
       gl.uniform3f(this.uWorldCamera, this.camera.x, this.camera.y, this.camera.zoom);
       gl.uniform3f(this.uWorldIso, ISO.HALF_W, ISO.HALF_H, ISO.ELEV_H);
+      gl.uniform1f(this.uWorldXray, 0.0);
+      gl.uniform1f(this.uWorldTime, timeSec);
+      gl.uniform1f(this.uWorldAiming, aiming ? 1.0 : 0.0);
 
       gl.bindVertexArray(this.worldVao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.instanceCount);
+
+      // Pass 2: Grounded World-Plane Movement Path (depth-tested UNDER walls, trees & actors!)
+      if (this.groundSegCount > 0) {
+        gl.depthMask(false);
+        gl.useProgram(this.groundPathProg);
+        gl.uniform2f(this.uGpViewport, this.viewW, this.viewH);
+        gl.uniform3f(this.uGpCamera, this.camera.x, this.camera.y, this.camera.zoom);
+        gl.uniform3f(this.uGpIso, ISO.HALF_W, ISO.HALF_H, ISO.ELEV_H);
+        gl.uniform1f(this.uGpTime, timeSec);
+
+        // 2a: Visible ground trail strictly above soil, occluded naturally by foreground walls/trees/actors
+        gl.depthFunc(gl.LEQUAL);
+        gl.uniform1f(this.uGpGhost, 0.0);
+        gl.bindVertexArray(this.groundPathVao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.groundSegCount);
+
+        // 2b: Subtle 24% ghosted chevron hint where the path curves behind a tall structure
+        gl.depthFunc(gl.GREATER);
+        gl.uniform1f(this.uGpGhost, 1.0);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.groundSegCount);
+      }
+
+      // Pass 2.5: X-Ray pass reveals loot, corpses, sound pings, visible enemies & player behind walls/trees
+      if (this.actorCount > 0) {
+        gl.useProgram(this.worldProg);
+        gl.depthFunc(gl.GREATER);
+        gl.depthMask(false);
+        gl.uniform1f(this.uWorldXray, 1.0);
+        gl.bindVertexArray(this.xrayVao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.actorCount);
+      }
+
+      gl.depthMask(true);
+      gl.depthFunc(gl.LEQUAL);
       gl.bindVertexArray(null);
+      gl.disable(gl.BLEND);
     }
 
-    if (this.overlaySegCount > 0) {
+    // Pass 3: Shoulder-height aerial combat lines (targeting laser & streaking projectile bolts)
+    if (this.aerialSegCount > 0) {
       gl.disable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-      gl.useProgram(this.lineProg);
-      gl.uniform2f(this.uLineViewport, this.viewW, this.viewH);
-      gl.uniform3f(this.uLineCamera, this.camera.x, this.camera.y, this.camera.zoom);
-      gl.uniform3f(this.uLineIso, ISO.HALF_W, ISO.HALF_H, ISO.ELEV_H);
-      gl.uniform1f(this.uLineWidth, Math.max(3.0, 4.4 * this.camera.zoom));
+      gl.useProgram(this.aerialProg);
+      gl.uniform2f(this.uAeViewport, this.viewW, this.viewH);
+      gl.uniform3f(this.uAeCamera, this.camera.x, this.camera.y, this.camera.zoom);
+      gl.uniform3f(this.uAeIso, ISO.HALF_W, ISO.HALF_H, ISO.ELEV_H);
+      gl.uniform1f(this.uAeWidth, Math.max(2.6, 3.6 * this.camera.zoom));
 
-      gl.bindVertexArray(this.lineVao);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.overlaySegCount);
+      gl.bindVertexArray(this.aerialVao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.aerialSegCount);
       gl.bindVertexArray(null);
       gl.disable(gl.BLEND);
     }

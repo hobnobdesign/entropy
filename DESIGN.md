@@ -171,12 +171,13 @@ entropy/
 - [x] Exact integer Bresenham LOS & 3-state Fog of War (`src/wat/fov.wat`: Unseen / Explored memory fog / Visible) rendered in WebGL2 shader, plus automatic auto-walk danger interrupts (`EVT_DANGER_SPOTTED`) when a new hostile enters FOV.
 - [x] Melee (120 AP) & Ranged (150 AP) tactical combat with LOS/range hit chance calculation, targeting laser preview (`F` Shoot Mode or hover enemy), WebGL2 projectile tracers, integrated enemy overhead HP bars, floating damage/miss/spotted popups, HP/Kills HUD, and Game Over / Restart (`R`).
 
-### Phase 3 — Data Packing, Items, Inventory & Tag-Based Crafting *(Next Up)*
-- [ ] JSON → binary table packer (`data/*.json` loaded into WASM static tables at boot).
-- [ ] Item & nested container pools, ground loot rendering, pickup/drop/equip actions.
-- [ ] Tag-bitmask crafting system + vanilla DOM Inventory, Inspect, and Crafting panels synced via `dirty_flags`.
+### Phase 3 — Data Packing, Items, Inventory & Tag-Based Crafting *(Complete)*
+- [x] JSON → binary table packer (`src/web/data_packer.js`) loading `data/items.json` (13 survival items with tag bitmasks) & `data/recipes.json` (7 tag-based recipes) directly into `STATIC_DATA_BASE`.
+- [x] Runtime item & nested container pool (`src/wat/items.wat` in `ITEMS_BASE`): stackable materials/consumables (`qty` & `maxStack`), starter kit, ground salvage (`SPRITE_LOOT_DROP`), lootable fallen enemy corpses (`EFLAG_CORPSE`, `ILOC_CORPSE`, `SPRITE_CORPSE` with unlooted glint), pickup/drop/equip/use actions, carry weight & Canvas Backpack (`+100` cap + nested item stashing), and equipped weapon combat stats.
+- [x] Bitwise stack-aware tag-based crafting (`can_craft_recipe` & `CMD_CRAFT_RECIPE`) consuming ingredients across pockets & backpack while preserving tools, Pine Tree wood harvesting (`$cmd_chop_tree` with carry-cap overflow reporting), 1-scoop `CMD_PICKUP_ALL`, dedicated stable Inventory/Crafting drawer, and auto-appearing contextual **Nearby Loot** panel (`src/web/ui.js`, `src/web/item_icons.js`).
+- [x] Readability, terrain & visual polish: WebGL2 X-ray silhouette pass (`gl.depthFunc(gl.GREATER)`) revealing loot, corpses, player & visible hostiles behind trees/walls; grounded depth-sorted isometric path shader with animated marching chevrons & corner-bracket cursor; shoulder-height aerial laser/tracer pass; acoustic sonar pings (`SPRITE_SOUND_PING`); visually held weapons & backpack on the player sprite; high-contrast pill combat popups showing `% hit`; distinct terrain AP costs (Road 75 / Stone 90 / Grass 105 / Mud 180) with live terrain & exact turn-count hover readouts.
 
-### Phase 4 — Survival Vitals, Skill Trees & Open-World Streaming
+### Phase 4 — Survival Vitals, Skill Trees & Open-World Streaming *(Next Up)*
 - [ ] Survival vitals (stamina, hunger, thirst, wounds/bleeding) advancing with `world_tick`.
 - [ ] Usage-based XP + skill tree data & UI panel affecting tick costs, accuracy, and recipe/ability unlocks.
 - [ ] Dynamic chunk streaming & unloading + procedural open-world generation.
@@ -189,4 +190,6 @@ entropy/
 * **2026-12-27:** Defined project vision, tech stack (WAT + Custom WebGL2 + Vanilla JS/DOM), memory-arena architecture, dynamic timeline game loop, and phased roadmap.
 * **2026-12-27:** Completed **Phase 0** — verified Node.js (`v26.15.1`) & `wat2wasm` (`1.0.42`), built single-source-of-truth layout codegen, WAT assembler/compiler pipeline, starter WAT sim modules, 6 passing headless Node WASM tests, custom WebGL2 instanced iso renderer, and zero-dependency dev server.
 * **2026-12-27:** Completed **Phase 1** — built 64×64 chunked world & ruins generator (`world.wat`), 8-directional weighted A* pathfinder with binary min-heap (`astar.wat`), per-turn AP budget & step-by-step path execution (`core.wat`), 2.5D extruded walls/trees + thick AP-colored path line overlay (`renderer.js`), smooth tile-to-tile walk animation & AP preview HUD (`main.js`), and 6 passing headless WASM tests.
-* **2026-12-27:** Completed **Phase 2** — built SoA ECS entity pool (`ecs.wat`), Bresenham LOS & 3-state Fog of War with auto-walk danger interrupts (`fov.wat`), dynamic tick-based NPC timeline AI & melee/ranged combat (`turn.wat`), Fog of War & enemy HP-bar shaders + targeting laser/tracers/floating combat popups (`renderer.js`, `main.js`), and 7 passing headless WASM tests. Ready for **Phase 3**.
+* **2026-12-27:** Completed **Phase 2** — built SoA ECS entity pool (`ecs.wat`), Bresenham LOS & 3-state Fog of War with auto-walk danger interrupts (`fov.wat`), dynamic tick-based NPC timeline AI & melee/ranged combat (`turn.wat`), Fog of War & enemy HP-bar shaders + targeting laser/tracers/floating combat popups (`renderer.js`, `main.js`), and 7 passing headless WASM tests.
+* **2026-12-27:** Initialized Git repository and pushed Phases 0–2 to `https://github.com/hobnobdesign/entropy.git`.
+* **2026-12-27:** Completed **Phase 3** — built JSON→binary data packer (`data/items.json`, `data/recipes.json`, `data_packer.js`), runtime items/equipment/nested backpack & bitwise tag-based crafting (`items.wat`, `ui.js`), WebGL2 X-ray behind-wall silhouette pass & acoustic sonar pings (`renderer.js`), world-anchored animated damage/heal/loot popups (`main.js`), and 6 passing headless WASM tests. Ready for **Phase 4**.

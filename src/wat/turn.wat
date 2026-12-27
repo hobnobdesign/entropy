@@ -10,14 +10,14 @@
   )
 
   ;; Compute hit chance (0..100) for player attacking target at (tx, ty).
-  ;; Adjacent -> 90% melee; Ranged (2..RANGED_MAX_RANGE) -> clamp(94 - dist*4, 35, 92).
+  ;; Adjacent -> 90% melee; Ranged (2..active_range) -> clamp(94 - dist*4, 35, 92).
   (func $calc_player_hit_chance (param $px i32) (param $py i32) (param $tx i32) (param $ty i32) (result i32)
     (local $dist i32)
     (local.set $dist (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)))
     (if (i32.le_s (local.get $dist) (i32.const 1))
       (then (return (i32.const 90)))
     )
-    (if (i32.gt_s (local.get $dist) (global.get $RANGED_MAX_RANGE))
+    (if (i32.gt_s (local.get $dist) (call $player_ranged_range))
       (then (return (i32.const 0)))
     )
     (call $clamp_i32
@@ -60,13 +60,17 @@
       )
     )
 
+    ;; Pack (hit_chance << 16) | (target_id & 0xFFFF) into event flags
     (call $push_event
       (global.get $EVT_MELEE_ATTACK)
       (local.get $attacker_id)
       (local.get $ax) (local.get $ay)
       (local.get $tx) (local.get $ty)
       (local.get $dmg)
-      (local.get $target_id)
+      (i32.or
+        (i32.shl (local.get $hit_chance) (i32.const 16))
+        (i32.and (local.get $target_id) (i32.const 65535))
+      )
     )
 
     (if (i32.gt_s (local.get $dmg) (i32.const 0))
@@ -94,8 +98,16 @@
         (local.set $roll (i32.rem_u (call $rng_next) (i32.const 100)))
         (if (i32.lt_u (local.get $roll) (local.get $hit_chance))
           (then
-            ;; Ranged shot damage: 14..23
-            (local.set $dmg (i32.add (i32.const 14) (i32.rem_u (call $rng_next) (i32.const 10))))
+            ;; Ranged shot damage: equipped weapon dmg + [-2 .. +5]
+            (local.set $dmg
+              (call $max_i32
+                (i32.const 1)
+                (i32.add
+                  (call $player_ranged_dmg)
+                  (i32.sub (i32.rem_u (call $rng_next) (i32.const 8)) (i32.const 2))
+                )
+              )
+            )
           )
         )
       )
@@ -104,13 +116,17 @@
       )
     )
 
+    ;; Pack (hit_chance << 16) | (target_id & 0xFFFF) into event flags
     (call $push_event
       (global.get $EVT_RANGED_SHOT)
       (local.get $attacker_id)
       (local.get $ax) (local.get $ay)
       (local.get $tx) (local.get $ty)
       (local.get $dmg)
-      (local.get $target_id)
+      (i32.or
+        (i32.shl (local.get $hit_chance) (i32.const 16))
+        (i32.and (local.get $target_id) (i32.const 65535))
+      )
     )
 
     (if (i32.and (i32.gt_s (local.get $target_id) (i32.const 0)) (i32.gt_s (local.get $dmg) (i32.const 0)))

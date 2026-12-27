@@ -16,6 +16,7 @@ const WAT_BODY = [
   "math.wat",
   "world.wat",
   "ecs.wat",
+  "items.wat",
   "fov.wat",
   "astar.wat",
   "turn.wat",
