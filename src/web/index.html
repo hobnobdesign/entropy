@@ -11,7 +11,7 @@
   <div id="hit-vignette"></div>
   <div id="fx-layer"></div>
 
-  <!-- Slim Top-Left Atmospheric & Utility Bar (frees the entire top viewport!) -->
+  <!-- Slim Top-Left Atmospheric Bar + Quiet Menu Toggles (hotkeys primary!) -->
   <header id="hud-top-left" class="panel">
     <div class="title">
       <span class="brand-mark">ENTROPY</span>
@@ -19,18 +19,23 @@
       <span id="stat-time" class="time-badge">Day 1 · Morning</span>
       <span class="kill-badge" title="Hostiles defeated">☠ <strong id="stat-kills">0</strong></span>
     </div>
+    <div class="top-menus">
+      <button id="btn-inv" class="btn-subtle" type="button" title="Toggle Inventory (I)">Inv <span class="key-hint">I</span></button>
+      <button id="btn-craft" class="btn-subtle" type="button" title="Toggle Crafting (B)">Craft <span class="key-hint">B</span></button>
+      <button id="btn-skills" class="btn-subtle" type="button" title="Toggle Skills &amp; Perks (K)">Skills <span class="key-hint">K</span></button>
+    </div>
     <div class="top-utils">
-      <button id="btn-mute" type="button" title="Toggle Audio (M)">🔊</button>
-      <button id="btn-save" type="button" title="Quick Save (F5)">Save</button>
-      <button id="btn-load" type="button" title="Load Save (F9)">Load</button>
-      <button id="btn-restart" type="button" title="Start New Run (R)">New</button>
+      <button id="btn-mute" class="btn-subtle" type="button" title="Toggle Audio (M)">🔊</button>
+      <button id="btn-save" class="btn-subtle" type="button" title="Quick Save (F5)">Save</button>
+      <button id="btn-load" class="btn-subtle" type="button" title="Load Save (F9)">Load</button>
+      <button id="btn-restart" class="btn-subtle" type="button" title="Start New Run (R)">New</button>
     </div>
   </header>
 
-  <!-- Active Status Effect Icons (directly under Top-Left bar; hover -> Inspector, click -> Guide) -->
+  <!-- Active Status Effect Icons (directly under Top-Left bar; click any chip for treatment guide) -->
   <div id="status-bar" class="status-bar"></div>
 
-  <!-- Fixed Top-Right Hover Inspector: shows whatever is under your cursor -->
+  <!-- Fixed Top-Right Map Hover Inspector: dedicated exclusively to what's under your cursor on the map! -->
   <aside id="hover-inspector" class="panel">
     <div id="hover-inspector-body" class="hover-inspector-body"></div>
   </aside>
@@ -44,7 +49,7 @@
     <div id="proximity-body" class="drawer-body"></div>
   </aside>
 
-  <!-- Independent Right-Side Inventory Panel (below Top-Right Hover Inspector) -->
+  <!-- Independent Right-Side Inventory Panel (below Top-Right Map Inspector) -->
   <aside id="inventory-panel" class="panel hidden">
     <div class="drawer-header">
       <span>Your Gear &amp; Inventory</span>
@@ -70,6 +75,9 @@
     </div>
     <div id="skills-body" class="drawer-body"></div>
   </aside>
+
+  <!-- Floating Click Selection Menu for Inventory & Crafting Items (includes ? More Info!) -->
+  <div id="item-action-menu" class="panel item-action-menu hidden" role="menu"></div>
 
   <!-- Clickable Context / Help Modal for Status Effects & Items -->
   <div id="context-modal-backdrop" class="modal-backdrop hidden">
@@ -97,8 +105,8 @@
     <ul id="log-list"></ul>
   </aside>
 
-  <!-- Ergonomic Bottom-Center Survivor Cockpit (tight eye triangle right below your survivor!) -->
-  <section id="player-cockpit" class="panel" aria-label="Survivor Status and Actions">
+  <!-- Sleek Bottom-Center Survivor Cockpit (Vitals + Turn/AP Core + Quick Field Controls) -->
+  <section id="player-cockpit" class="panel" aria-label="Survivor Status and Field Controls">
     <!-- Zone 1: Iconized Vital Gauges -->
     <div class="cockpit-vitals">
       <div id="vital-hp" class="vital-row" title="Health — reaches 0 and you fall">
@@ -152,21 +160,16 @@
 
     <div class="cockpit-divider"></div>
 
-    <!-- Zone 3: Tactile Action Dock + Inline Carry Readout -->
-    <div class="cockpit-dock">
+    <!-- Zone 3: Quick Field Actions & Weight Readout -->
+    <div class="cockpit-field">
       <div class="dock-row">
         <button id="btn-water" class="hidden" type="button" title="Fill empty Water Vessel from adjacent pond">Fill Water</button>
         <button id="btn-pickup" type="button">Loot [G]</button>
         <button id="btn-shoot" type="button">Shoot [F]</button>
-        <span class="carry-pill" title="Pocket &amp; Backpack Carry Weight">
-          Pkt <strong id="stat-carry">0/80</strong>
-          <span id="stat-pack-wrap" class="hidden">· Pack <strong id="stat-pack">0/100</strong></span>
-        </span>
       </div>
-      <div class="dock-row">
-        <button id="btn-inv" type="button">Inv (I)</button>
-        <button id="btn-craft" type="button">Craft (B)</button>
-        <button id="btn-skills" type="button">Skills (K)</button>
+      <div class="carry-pill" title="Pocket &amp; Backpack Carry Weight">
+        Pkt <strong id="stat-carry">0/80</strong>
+        <span id="stat-pack-wrap" class="hidden">· Pack <strong id="stat-pack">0/100</strong></span>
       </div>
     </div>
   </section>

@@ -146,7 +146,7 @@
 
     (if (local.get $is_player)
       (then
-        (call $vitals_exert_thirst (i32.const 3))
+        (call $vitals_exert_thirst (i32.const 1))
         (call $items_wear_weapon (i32.load (global.get $HDR_EQ_MELEE_ITEM)) (i32.const 1))
         (call $skill_add_xp (global.get $SKILL_MELEE) (select (i32.const 20) (i32.const 7) (i32.gt_s (local.get $dmg) (i32.const 0))))
       )

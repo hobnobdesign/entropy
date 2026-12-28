@@ -31,6 +31,7 @@ const dom = {
   btnMute:            document.getElementById("btn-mute"),
   statusBar:          document.getElementById("status-bar"),
   hoverInspectorBody: document.getElementById("hover-inspector-body"),
+  actionMenu:         document.getElementById("item-action-menu"),
   contextBackdrop:    document.getElementById("context-modal-backdrop"),
   contextTitle:       document.getElementById("context-modal-title"),
   contextBody:        document.getElementById("context-modal-body"),
@@ -377,11 +378,11 @@ async function boot() {
 
   function getTimePhaseInfo(dn) {
     const tod = dn.timeOfDay;
-    if (tod < 400)  return { label: `Dawn · Day ${dn.day}`, cls: "dusk",  dayR: 1.08, dayG: 0.88, dayB: 0.72, dayA: 0.50 + (tod / 400) * 0.50 };
-    if (tod < 1400) return { label: `Morning · Day ${dn.day}`, cls: "",   dayR: 1.02, dayG: 1.00, dayB: 0.96, dayA: 1.00 };
-    if (tod < 2400) return { label: `Afternoon · Day ${dn.day}`, cls: "", dayR: 1.00, dayG: 0.98, dayB: 0.94, dayA: 0.98 };
-    if (tod < 2800) {
-      const f = (tod - 2400) / 400;
+    if (tod < 1200) return { label: `Dawn · Day ${dn.day}`, cls: "dusk",  dayR: 1.08, dayG: 0.88, dayB: 0.72, dayA: 0.50 + (tod / 1200) * 0.50 };
+    if (tod < 4200) return { label: `Morning · Day ${dn.day}`, cls: "",   dayR: 1.02, dayG: 1.00, dayB: 0.96, dayA: 1.00 };
+    if (tod < 7200) return { label: `Afternoon · Day ${dn.day}`, cls: "", dayR: 1.00, dayG: 0.98, dayB: 0.94, dayA: 0.98 };
+    if (tod < 8400) {
+      const f = (tod - 7200) / 1200;
       return {
         label: `Dusk · Day ${dn.day}`, cls: "dusk",
         dayR: 1.08 - f * 0.36, dayG: 0.80 - f * 0.14, dayB: 0.64 + f * 0.44,
@@ -417,20 +418,22 @@ async function boot() {
     const visRad = (dn.torchLit || dn.nearFire)
       ? LAYOUT.PLAYER_VISION_RADIUS
       : Math.round(LAYOUT.PLAYER_NIGHT_VISION + Math.max(0, dn.lightLevel - 32) / 68 * (LAYOUT.PLAYER_VISION_RADIUS - LAYOUT.PLAYER_NIGHT_VISION));
-    const ticksToNight = dn.timeOfDay < 2400 ? `${2400 - dn.timeOfDay}t to Dusk` : (dn.timeOfDay < 2800 ? "Sun setting..." : `${4000 - dn.timeOfDay}t to Dawn`);
+    const turnsToPhase = dn.timeOfDay < 7200
+      ? `~${Math.max(1, Math.round((7200 - dn.timeOfDay) / 500))}t to Dusk`
+      : dn.timeOfDay < 8400
+        ? "Sun setting..."
+        : `~${Math.max(1, Math.round((12000 - dn.timeOfDay) / 500))}t to Dawn`;
     drawerUI.setHoverInspectorHtml(`
       <div class="hi-title">${phase.label} <span class="muted">· Sector (${sx}, ${sy})</span></div>
       <div class="stat-pills">
         <span class="stat-pill">Light ${dn.lightLevel}%</span>
         <span class="stat-pill">Vision ${visRad} tiles</span>
-        <span class="stat-pill">${ticksToNight}</span>
+        <span class="stat-pill">${turnsToPhase}</span>
       </div>
-      <div class="hi-desc">Hover over any map tile, creature, fallen corpse, item slot, or status icon to inspect it here.</div>
-      <div class="hi-hint">Tip: Craft a Lit Torch (B) before nightfall to keep full 11-tile vision!</div>
+      <div class="hi-desc">Hover any map tile, creature, fallen corpse, tree, or pond to inspect it here.</div>
+      <div class="hi-hint">Click any Inventory/Crafting item for its action menu &amp; ? guide</div>
     `);
   }
-
-  drawerUI.onHoverReset = () => syncHoverAndOverlay();
 
   function syncHoverAndOverlay() {
     lastPreview = bridge.readPreviewPath();
@@ -450,8 +453,6 @@ async function boot() {
     const inBounds = hx >= 0 && hx < LAYOUT.WORLD_W && hy >= 0 && hy < LAYOUT.WORLD_H;
 
     buildOverlayLines();
-
-    if (drawerUI.uiHoverActive) return;
 
     if (!inBounds || !mouseOnCanvas) {
       dom.apPreview.style.width = "0%";
@@ -986,6 +987,7 @@ async function boot() {
 
   dom.canvas.addEventListener("mousedown", (e) => {
     unlockAudio();
+    drawerUI.closeActionMenu();
     if (e.button === 2 || e.button === 1) {
       dragging = true;
       lastMouseX = e.clientX;

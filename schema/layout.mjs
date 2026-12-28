@@ -479,8 +479,8 @@ export const SCHEMA = {
   PLAYER_VISION_RADIUS: 11,
   PLAYER_NIGHT_VISION:  6,
   PLAYER_HEAR_RADIUS:   6,
-  DAY_CYCLE_TICKS:      4000, // 4000 ticks = 1 full organic Day/Night (~5.2 turns Day + ~2.8 turns Night)
-  DAY_START_OFFSET:     500,  // Start at bright Morning!
+  DAY_CYCLE_TICKS:      12000, // 12,000 ticks = 24 turns per full organic 24-hour Day/Night (~16.8 turns Day + ~7.2 turns Night)
+  DAY_START_OFFSET:     1500,  // Start at bright Morning (~8 AM)!
   ENEMY_VISION_RADIUS:  9,
   RANGED_MAX_RANGE:     9,
   BASE_CARRY_CAPACITY:  80,

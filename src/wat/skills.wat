@@ -29,8 +29,8 @@
     )
   )
 
-  ;; Compute Day Number, Time of Day (0..3999), and ambient Daylight percentage (32..100).
-  ;; Cycle: 0..399 Dawn, 400..2399 Day (~4 turns), 2400..2799 Dusk, 2800..3999 Night (~2.4 turns).
+  ;; Compute Day Number, Time of Day (0..11999), and ambient Daylight percentage (32..100).
+  ;; Cycle (24 turns = 12,000 ticks): 0..1199 Dawn, 1200..7199 Day, 7200..8399 Dusk, 8400..11999 Night.
   (func $daynight_sync
     (local $abs_t i32)
     (local $tod i32)
@@ -41,19 +41,19 @@
     (local.set $day   (i32.add (i32.const 1) (i32.div_s (local.get $abs_t) (global.get $DAY_CYCLE_TICKS))))
     (local.set $tod   (i32.rem_s (local.get $abs_t) (global.get $DAY_CYCLE_TICKS)))
 
-    (if (i32.lt_s (local.get $tod) (i32.const 400))
+    (if (i32.lt_s (local.get $tod) (i32.const 1200))
       (then
         ;; Dawn: smoothly brighten 32 -> 100
-        (local.set $light (i32.add (i32.const 32) (i32.div_s (i32.mul (local.get $tod) (i32.const 68)) (i32.const 400))))
+        (local.set $light (i32.add (i32.const 32) (i32.div_s (i32.mul (local.get $tod) (i32.const 68)) (i32.const 1200))))
       )
       (else
-        (if (i32.lt_s (local.get $tod) (i32.const 2400))
+        (if (i32.lt_s (local.get $tod) (i32.const 7200))
           (then (local.set $light (i32.const 100))) ;; Full Daylight
           (else
-            (if (i32.lt_s (local.get $tod) (i32.const 2800))
+            (if (i32.lt_s (local.get $tod) (i32.const 8400))
               (then
                 ;; Dusk: smoothly dim 100 -> 32
-                (local.set $light (i32.sub (i32.const 100) (i32.div_s (i32.mul (i32.sub (local.get $tod) (i32.const 2400)) (i32.const 68)) (i32.const 400))))
+                (local.set $light (i32.sub (i32.const 100) (i32.div_s (i32.mul (i32.sub (local.get $tod) (i32.const 7200)) (i32.const 68)) (i32.const 1200))))
               )
               (else (local.set $light (i32.const 32))) ;; Moonlit Night
             )
@@ -263,11 +263,11 @@
         (br_if $done (i32.eq (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER)))
         (local.set $acc (i32.sub (local.get $acc) (i32.const 150)))
 
-        ;; Balanced organic drain across a 4,000-tick day:
-        ;;   Food:  12/150t (~32%/day -> ~1 meal/day to stay Well-Fed, ~3.1 days to starve)
-        ;;   Water: 16/150t (~43%/day -> ~1-2 drinks/day, ~2.3 days to dehydrate)
-        (local.set $hunger (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_HUNGER)) (i32.const 12))))
-        (local.set $thirst (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_THIRST)) (i32.const 16))))
+        ;; Realistic relaxed drain across a 12,000-tick (24-turn) full day:
+        ;;   Food:  4/150t (~32%/day, ~1.3%/turn -> ~1 meal/day, ~3.1 days to starve)
+        ;;   Water: 6/150t (~48%/day, ~2.0%/turn -> ~1 bottle/day, ~2.1 days to dehydrate)
+        (local.set $hunger (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_HUNGER)) (i32.const 4))))
+        (local.set $thirst (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_THIRST)) (i32.const 6))))
         (i32.store (global.get $HDR_PLAYER_HUNGER) (local.get $hunger))
         (i32.store (global.get $HDR_PLAYER_THIRST) (local.get $thirst))
 

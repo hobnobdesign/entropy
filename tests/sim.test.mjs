@@ -914,8 +914,8 @@ test("Day/Night cycle dims ambient light & vision at night, and crafting/equippi
   // Tile 9 tiles east along open y=32 road (41, 32) is visible in daylight!
   assert.equal(sim.exports.world_tile_vis(41, 32), LAYOUT.VIS_VISIBLE);
 
-  // Advance world_tick to Midnight (abs_t = 3200 -> world_tick = 2700 since DAY_START_OFFSET = 500)
-  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_WORLD_TICK, 2700, true);
+  // Advance world_tick to Midnight (abs_t = 10000 -> world_tick = 8500 since DAY_START_OFFSET = 1500)
+  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_WORLD_TICK, 8500, true);
   sim.queueCommand(LAYOUT.CMD_WAIT);
   sim.exports.step();
   assert.equal(sim.readHdr(LAYOUT.HDR_LIGHT_LEVEL), 32, "Nighttime ambient light must drop to 32%");

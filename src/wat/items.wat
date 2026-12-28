@@ -1905,7 +1905,7 @@
       (local.get $qty)
       (i32.or (i32.shl (local.get $fit_qty) (i32.const 16)) (local.get $drop_qty))
     )
-    (call $vitals_exert_thirst (i32.const 4))
+    (call $vitals_exert_thirst (i32.const 2))
     (call $items_wear_weapon (i32.load (global.get $HDR_EQ_MELEE_ITEM)) (i32.const 1))
     (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 24))
     (call $spend_player_ap (local.get $chop_ap) (i32.const 0))

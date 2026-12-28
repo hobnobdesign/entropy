@@ -108,10 +108,11 @@ const STATUS_DEFS = {
 
 /**
  * Tactile Vanilla DOM UI manager:
- *  - Fixed Top-Right Hover Inspector (no cursor-blocking tooltips!)
- *  - Top-Left Status Effect Icon Bar (hover -> Top-Right Inspector, click -> Context/Help Modal!)
+ *  - Map-only Fixed Top-Right Hover Inspector (never hijacked by UI hover!)
+ *  - Click-to-Open Floating Selection Menu on Inventory & Crafting items (includes ? More Info!)
+ *  - Top-Left Status Effect Icon Bar (click for full treatment/help modal!)
  *  - Floating Top Nearby Loot Grid (shifts cleanly left of open right-side windows)
- *  - Right-Side Inventory (3-Slot Loadout + Separate Pocket/Pack Weight Grids + Pinned Inspector with ? Help)
+ *  - Right-Side Inventory (3-Slot Loadout + Separate Pocket/Pack Weight Grids)
  *  - Independent Crafting & Skill Tree Panels
  */
 export class DrawerUI {
@@ -127,41 +128,29 @@ export class DrawerUI {
     this.skillsOpen = false;
     this.proximityVisible = false;
     this.selectedItemId = -1;
-    this.uiHoverActive = false;
+    this.selectedRecipeId = -1;
     this._itemById = new Map();
     this._lastBridge = null;
     this._activeStatuses = [];
 
-    const delegateBtn = (e) => {
-      const btn = e.target.closest("button[data-action]");
-      if (!btn || btn.disabled) return;
-      if (btn.dataset.action === "help_item") {
-        this.openItemContextModal(Number(btn.dataset.id), Number(btn.dataset.def || 0));
-        return;
-      }
-      this.onAction(btn.dataset.action, Number(btn.dataset.id));
-    };
-
+    // Inventory tile / loadout slot click -> open floating Selection Action Menu!
     this.dom.invBody.addEventListener("click", (e) => {
-      const btn = e.target.closest("button[data-action]");
-      if (btn && !btn.disabled) {
-        if (btn.dataset.action === "help_item") {
-          this.openItemContextModal(Number(btn.dataset.id), Number(btn.dataset.def || 0));
-          return;
-        }
-        this.onAction(btn.dataset.action, Number(btn.dataset.id));
+      const tile = e.target.closest("[data-item-id]");
+      if (!tile) {
+        this.closeActionMenu();
         return;
       }
-      const tile = e.target.closest("[data-item-id]");
-      if (tile) {
-        const id = Number(tile.dataset.itemId);
-        if (id > 0) {
-          this.selectedItemId = id;
-          if (this._lastBridge) this.render(this._lastBridge);
-        }
+      e.stopPropagation();
+      const id = Number(tile.dataset.itemId);
+      if (id <= 0) return;
+      if (this.selectedItemId === id && !this.dom.actionMenu.classList.contains("hidden")) {
+        this.closeActionMenu();
+        return;
       }
+      this.openItemActionMenu(id, tile.getBoundingClientRect());
     });
 
+    // Double-click shortcut on inventory tiles still works for instant equip/use
     this.dom.invBody.addEventListener("dblclick", (e) => {
       const tile = e.target.closest("[data-item-id]");
       if (!tile) return;
@@ -170,6 +159,7 @@ export class DrawerUI {
       if (!it) return;
       const def = this.itemMap.get(it.defId);
       if (!def) return;
+      this.closeActionMenu();
       if (def.tags.includes("WEAPON_MELEE") || def.tags.includes("WEAPON_RANGED") || def.tags.includes("CONTAINER")) {
         this.onAction("equip", id);
       } else if (def.tags.includes("CONSUMABLE")) {
@@ -177,94 +167,208 @@ export class DrawerUI {
       }
     });
 
+    // Crafting recipe row click -> open floating Selection Action Menu (Craft / Light + ? More Info)!
+    this.dom.craftBody.addEventListener("click", (e) => {
+      const row = e.target.closest("[data-recipe-id]");
+      if (!row) {
+        this.closeActionMenu();
+        return;
+      }
+      e.stopPropagation();
+      const recId = Number(row.dataset.recipeId);
+      if (this.selectedRecipeId === recId && !this.dom.actionMenu.classList.contains("hidden")) {
+        this.closeActionMenu();
+        return;
+      }
+      this.openRecipeActionMenu(recId, row.getBoundingClientRect());
+    });
+
+    // Floating Selection Menu button handler
+    this.dom.actionMenu.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const btn = e.target.closest("button[data-action]");
+      if (!btn || btn.disabled) return;
+      const action = btn.dataset.action;
+      const id = Number(btn.dataset.id);
+      const defId = Number(btn.dataset.def || 0);
+      this.closeActionMenu();
+      if (action === "help_item") {
+        this.openItemContextModal(id, defId);
+        return;
+      }
+      this.onAction(action, id);
+    });
+
+    // Clicking anywhere outside closes the floating Selection Menu
+    document.addEventListener("click", (e) => {
+      if (this.dom.actionMenu.classList.contains("hidden")) return;
+      if (e.target.closest("#item-action-menu")) return;
+      if (e.target.closest("[data-item-id]") || e.target.closest("[data-recipe-id]")) return;
+      this.closeActionMenu();
+    });
+
     this.dom.proximityBody.addEventListener("click", (e) => {
       const tile = e.target.closest("[data-pickup-id]");
       if (tile) {
-        this.uiHoverActive = false;
+        this.closeActionMenu();
         this.onAction("pickup", Number(tile.dataset.pickupId));
       }
     });
 
-    this.dom.craftBody.addEventListener("click", delegateBtn);
-    this.dom.skillsBody.addEventListener("click", delegateBtn);
+    this.dom.skillsBody.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (!btn || btn.disabled) return;
+      this.onAction(btn.dataset.action, Number(btn.dataset.id));
+    });
+
     this.dom.btnTakeAll.addEventListener("click", () => {
-      this.uiHoverActive = false;
+      this.closeActionMenu();
       this.onAction("pickup_all", 0);
     });
 
-    // Status Effect Bar click -> Context/Help Modal; hover -> Fixed Top-Right Inspector!
+    // Status Effect Bar click -> Context/Help Modal (no Top-Right Inspector hijack!)
     this.dom.statusBar.addEventListener("click", (e) => {
       const chip = e.target.closest("[data-status-id]");
-      if (chip) this.openStatusContextModal(chip.dataset.statusId);
+      if (chip) {
+        this.closeActionMenu();
+        this.openStatusContextModal(chip.dataset.statusId);
+      }
     });
-    this.dom.statusBar.addEventListener("mousemove", (e) => {
-      const chip = e.target.closest("[data-status-id]");
-      if (!chip) return;
-      const st = STATUS_DEFS[chip.dataset.statusId];
-      if (!st) return;
-      this.uiHoverActive = true;
-      this.setHoverInspectorHtml(`
-        <div class="hi-head">
-          ${st.icon}
-          <div>
-            <div class="hi-title">${st.name}</div>
-            <div class="hi-sub">${st.summary}</div>
-          </div>
-        </div>
-        <div class="hi-desc">${st.effects}</div>
-        <div class="hi-hint">Click this status icon for full treatment &amp; survival guide</div>
-      `);
-    });
-    this.dom.statusBar.addEventListener("mouseleave", () => {
-      this.uiHoverActive = false;
-      if (this.onHoverReset) this.onHoverReset();
-    });
-
-    // Hovering any item in Inventory / Nearby / Crafting updates the FIXED Top-Right Inspector!
-    const handleUiHover = (e) => {
-      const el = e.target.closest("[data-tip-item], [data-tip-def]");
-      if (!el) return;
-      const itemId = el.dataset.tipItem ? Number(el.dataset.tipItem) : 0;
-      const defId = el.dataset.tipDef ? Number(el.dataset.tipDef) : 0;
-      const mode = el.dataset.tipMode || "inv";
-      const it = itemId > 0 ? this._itemById.get(itemId) : null;
-      const def = this.itemMap.get(it ? it.defId : defId);
-      if (!def) return;
-      this.uiHoverActive = true;
-      const qtyStr = it && it.qty > 1 ? ` ×${it.qty}` : "";
-      const hint = mode === "pickup"
-        ? "Click tile to pick up"
-        : mode === "equip"
-          ? "Click slot to inspect / repair / unequip"
-          : mode === "craft"
-            ? "Crafting output preview · Click ? for full details"
-            : "Click to select · Double-click to equip or use";
-      this.setHoverInspectorHtml(`
-        <div class="hi-head">
-          <span class="item-icon">${getItemIconSvg(def.id)}</span>
-          <div style="min-width:0; flex:1;">
-            <div class="hi-title">${def.name}${qtyStr}</div>
-            <div class="stat-pills" style="margin-top:2px;">${this._statPillsHtml(def, it)}</div>
-          </div>
-        </div>
-        <div class="hi-desc">${def.desc || ""}</div>
-        <div class="hi-hint">${hint}</div>
-      `);
-    };
-
-    for (const host of [this.dom.invBody, this.dom.proximityBody, this.dom.craftBody]) {
-      host.addEventListener("mousemove", handleUiHover);
-      host.addEventListener("mouseleave", () => {
-        this.uiHoverActive = false;
-        if (this.onHoverReset) this.onHoverReset();
-      });
-    }
 
     // Context Modal closing (X button or clicking backdrop)
     this.dom.btnContextClose.addEventListener("click", () => this.closeContextModal());
     this.dom.contextBackdrop.addEventListener("click", (e) => {
       if (e.target === this.dom.contextBackdrop) this.closeContextModal();
     });
+  }
+
+  _positionActionMenu(anchorRect) {
+    const menu = this.dom.actionMenu;
+    menu.classList.remove("hidden");
+    const mw = menu.offsetWidth || 244;
+    const mh = menu.offsetHeight || 200;
+    const pad = 10;
+
+    // Prefer popping cleanly to the LEFT of the right-side drawer tile/row; fallback right if clipped
+    let left = anchorRect.left - mw - 10;
+    if (left < pad) left = anchorRect.right + 10;
+    if (left + mw > window.innerWidth - pad) left = window.innerWidth - mw - pad;
+
+    let top = anchorRect.top;
+    if (top + mh > window.innerHeight - pad) top = window.innerHeight - mh - pad;
+    if (top < pad) top = pad;
+
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
+  closeActionMenu() {
+    this.selectedItemId = -1;
+    this.selectedRecipeId = -1;
+    if (this.dom.actionMenu) this.dom.actionMenu.classList.add("hidden");
+    this.dom.invBody.querySelectorAll(".selected").forEach((el) => el.classList.remove("selected"));
+    this.dom.craftBody.querySelectorAll(".selected").forEach((el) => el.classList.remove("selected"));
+  }
+
+  openItemActionMenu(itemId, anchorRect) {
+    const it = this._itemById.get(itemId);
+    const def = it ? this.itemMap.get(it.defId) : null;
+    if (!it || !def || !this._lastBridge) return;
+
+    this.selectedItemId = itemId;
+    this.selectedRecipeId = -1;
+    this.dom.invBody.querySelectorAll(".selected").forEach((el) => el.classList.remove("selected"));
+    this.dom.craftBody.querySelectorAll(".selected").forEach((el) => el.classList.remove("selected"));
+    const targetTile = this.dom.invBody.querySelector(`[data-item-id="${itemId}"]`);
+    if (targetTile) targetTile.classList.add("selected");
+
+    const eqBp = this._lastBridge.readHdr(LAYOUT.HDR_EQ_BACKPACK_ITEM);
+    const allItems = this._lastBridge.readAllItems();
+    const hasRepairMat = allItems.some((x) => {
+      if (x.loc !== LAYOUT.ILOC_INVENTORY && x.loc !== LAYOUT.ILOC_IN_CONTAINER) return false;
+      const d = this.itemMap.get(x.defId);
+      return d && (d.tags.includes("METAL") || d.tags.includes("WOOD"));
+    });
+
+    const isEq =
+      it.loc === LAYOUT.ILOC_EQUIP_MELEE ||
+      it.loc === LAYOUT.ILOC_EQUIP_RANGED ||
+      it.loc === LAYOUT.ILOC_EQUIP_BACKPACK;
+    const canEquip =
+      def.tags.includes("WEAPON_MELEE") ||
+      def.tags.includes("WEAPON_RANGED") ||
+      def.tags.includes("CONTAINER");
+    const canUse = def.tags.includes("CONSUMABLE");
+    const isWater = def.tags.includes("WATER_CLEAN") || def.tags.includes("WATER_DIRTY");
+    const isFood = def.tags.includes("FOOD");
+    const useLabel = isWater ? "Drink" : isFood ? "Eat" : "Use";
+    const canRepair = it.maxDur > 0 && !def.tags.includes("PERISHABLE") && it.dur < it.maxDur;
+
+    const btns = [];
+    if (canEquip) {
+      btns.push(`<button class="iam-btn ${isEq ? "" : "iam-primary"}" data-action="equip" data-id="${it.id}"><span>${isEq ? "Unequip" : "Equip"}</span><span class="iam-hint">${isEq ? "To Pockets" : "40 AP"}</span></button>`);
+    }
+    if (canUse) {
+      btns.push(`<button class="iam-btn iam-good" data-action="use" data-id="${it.id}"><span>${useLabel}</span><span class="iam-hint">${def.apCost ? `${def.apCost} AP` : "Consume"}</span></button>`);
+    }
+    if (canRepair) {
+      btns.push(`<button class="iam-btn iam-primary" ${hasRepairMat ? "" : "disabled"} data-action="repair" data-id="${it.id}"><span>Repair (+50%)</span><span class="iam-hint">${hasRepairMat ? "1 Metal/Wood" : "Need Mat"}</span></button>`);
+    }
+    if (eqBp > 0 && !isEq) {
+      const inContainer = it.loc === LAYOUT.ILOC_IN_CONTAINER;
+      btns.push(`<button class="iam-btn" data-action="stash" data-id="${it.id}"><span>${inContainer ? "Move to Pockets" : "Move to Pack"}</span><span class="iam-hint">0 AP</span></button>`);
+    }
+    btns.push(`<button class="iam-btn iam-danger" data-action="drop" data-id="${it.id}"><span>Drop</span><span class="iam-hint">20 AP</span></button>`);
+    btns.push(`<button class="iam-btn iam-info" data-action="help_item" data-id="${it.id}" data-def="${def.id}"><span>? More Information</span><span class="iam-hint">Guide</span></button>`);
+
+    this.dom.actionMenu.innerHTML = `
+      <div class="iam-head">
+        <span class="item-icon">${getItemIconSvg(def.id)}</span>
+        <div style="min-width:0; flex:1;">
+          <div class="iam-title">${def.name}${it.qty > 1 ? ` ×${it.qty}` : ""}</div>
+          <div class="stat-pills" style="margin-top:3px;">${this._statPillsHtml(def, it)}</div>
+        </div>
+      </div>
+      <div class="iam-list">${btns.join("")}</div>
+    `;
+    this._positionActionMenu(anchorRect);
+  }
+
+  openRecipeActionMenu(recipeId, anchorRect) {
+    const rec = this.recipes.find((r) => r.id === recipeId);
+    if (!rec || !this._lastBridge) return;
+
+    this.selectedRecipeId = recipeId;
+    this.selectedItemId = -1;
+    this.dom.invBody.querySelectorAll(".selected").forEach((el) => el.classList.remove("selected"));
+    this.dom.craftBody.querySelectorAll(".selected").forEach((el) => el.classList.remove("selected"));
+    const targetRow = this.dom.craftBody.querySelector(`[data-recipe-id="${recipeId}"]`);
+    if (targetRow) targetRow.classList.add("selected");
+
+    const ready = this._lastBridge.canCraftRecipe(rec.id);
+    const outDef = rec.outputDefId > 0 ? this.itemMap.get(rec.outputDefId) : null;
+    const placesFire = Array.isArray(rec.flags) && rec.flags.includes("PLACES_FIRE");
+    const actionLabel = placesFire ? "Light Campfire" : "Craft Item";
+
+    const btns = [
+      `<button class="iam-btn ${ready ? "iam-good" : ""}" ${ready ? "" : "disabled"} data-action="craft" data-id="${rec.id}"><span>${actionLabel}</span><span class="iam-hint">${ready ? `${rec.apCost} AP` : "Missing reqs"}</span></button>`,
+    ];
+    if (outDef) {
+      btns.push(`<button class="iam-btn iam-info" data-action="help_item" data-id="0" data-def="${outDef.id}"><span>? More Information</span><span class="iam-hint">Guide</span></button>`);
+    }
+
+    this.dom.actionMenu.innerHTML = `
+      <div class="iam-head">
+        <span class="item-icon">${getItemIconSvg(outDef ? outDef.id : 0)}</span>
+        <div style="min-width:0; flex:1;">
+          <div class="iam-title">${rec.name}</div>
+          <div class="iam-sub">${rec.desc}</div>
+        </div>
+      </div>
+      ${outDef ? `<div class="stat-pills">${this._statPillsHtml(outDef, null)}</div>` : ""}
+      <div class="iam-list">${btns.join("")}</div>
+    `;
+    this._positionActionMenu(anchorRect);
   }
 
   setHoverInspectorHtml(html) {
@@ -365,16 +469,19 @@ export class DrawerUI {
 
   toggleInventory() {
     this.invOpen = !this.invOpen;
+    this.closeActionMenu();
     this._syncVisibility();
   }
 
   toggleCrafting() {
     this.craftOpen = !this.craftOpen;
+    this.closeActionMenu();
     this._syncVisibility();
   }
 
   toggleSkills() {
     this.skillsOpen = !this.skillsOpen;
+    this.closeActionMenu();
     this._syncVisibility();
   }
 
@@ -382,6 +489,7 @@ export class DrawerUI {
     this.invOpen = false;
     this.craftOpen = false;
     this.skillsOpen = false;
+    this.closeActionMenu();
     this.closeContextModal();
     this._syncVisibility();
   }
@@ -424,7 +532,7 @@ export class DrawerUI {
 
     this._activeStatuses = active;
     this.dom.statusBar.innerHTML = active
-      .map((st) => `<button type="button" class="status-chip ${st.cls}" data-status-id="${st.id}">${st.icon}<span>${st.name}</span></button>`)
+      .map((st) => `<button type="button" class="status-chip ${st.cls}" data-status-id="${st.id}" title="${st.name}: ${st.effects} (Click for guide)">${st.icon}<span>${st.name}</span></button>`)
       .join("");
   }
 
@@ -460,9 +568,7 @@ export class DrawerUI {
     const hasEmptyVessel = carried.some((it) => this.itemMap.get(it.defId)?.tags?.includes("WATER_VESSEL"));
 
     if (this.selectedItemId > 0 && !carried.some((it) => it.id === this.selectedItemId)) {
-      this.selectedItemId = carried.length > 0 ? carried[0].id : -1;
-    } else if (this.selectedItemId <= 0 && carried.length > 0) {
-      this.selectedItemId = eqMelee > 0 ? eqMelee : carried[0].id;
+      this.closeActionMenu();
     }
 
     // HUD buttons & separate Pocket / Backpack weight readouts
@@ -476,11 +582,11 @@ export class DrawerUI {
       this.dom.btnWater.textContent = hasEmptyVessel ? "Fill Water" : "Need Vessel";
     }
 
-    this.dom.btnSkills.textContent =
-      skillState.points > 0 ? `Skills (+${skillState.points}) [K]` : "Skills (K)";
+    this.dom.btnSkills.innerHTML =
+      skillState.points > 0 ? `Skills <span class="key-hint">+${skillState.points}</span>` : `Skills <span class="key-hint">K</span>`;
     this.dom.btnSkills.classList.toggle("sp-ready", skillState.points > 0);
     this.dom.btnCraft.classList.toggle("fire-ready", nearFire && !this.craftOpen);
-    this.dom.btnCraft.textContent = nearFire ? "🔥 Craft (B)" : "Craft (B)";
+    this.dom.btnCraft.innerHTML = nearFire ? `🔥 Craft <span class="key-hint">B</span>` : `Craft <span class="key-hint">B</span>`;
     this.dom.carryText.textContent = `${pktWt}/${pktCap}`;
     if (this.dom.packWrap && this.dom.packText) {
       this.dom.packWrap.classList.toggle("hidden", packCap <= 0);
@@ -553,8 +659,11 @@ export class DrawerUI {
     const sel = mode === "inv" && it.id === this.selectedItemId ? "selected" : "";
     const qtyBadge = it.qty > 1 ? `<span class="tile-qty">×${it.qty}</span>` : "";
     const clickAttr = mode === "pickup" ? `data-pickup-id="${it.id}"` : `data-item-id="${it.id}"`;
+    const titleHint = mode === "pickup"
+      ? `${def.name}${it.qty > 1 ? ` ×${it.qty}` : ""} — Click to pick up`
+      : `${def.name}${it.qty > 1 ? ` ×${it.qty}` : ""} — Click for options`;
     return `
-      <div class="item-tile ${extraClass} ${sel}" ${clickAttr} data-tip-item="${it.id}" data-tip-mode="${mode}">
+      <div class="item-tile ${extraClass} ${sel}" ${clickAttr} title="${titleHint}">
         <span class="tile-cat-dot ${this._categoryClass(def)}"></span>
         ${qtyBadge}
         ${getItemIconSvg(def.id)}
@@ -612,11 +721,6 @@ export class DrawerUI {
     const byId = this._itemById;
     const pockets = items.filter((it) => it.loc === LAYOUT.ILOC_INVENTORY);
     const inPack = eqBp > 0 ? items.filter((it) => it.loc === LAYOUT.ILOC_IN_CONTAINER && it.y === eqBp) : [];
-    const hasRepairMat = items.some((it) => {
-      if (it.loc !== LAYOUT.ILOC_INVENTORY && it.loc !== LAYOUT.ILOC_IN_CONTAINER) return false;
-      const d = this.itemMap.get(it.defId);
-      return d && (d.tags.includes("METAL") || d.tags.includes("WOOD"));
-    });
 
     const renderLoadoutSlot = (label, itemId) => {
       const it = byId.get(itemId);
@@ -636,7 +740,7 @@ export class DrawerUI {
         ? (def.range > 1 ? `${def.damage} DMG · R${def.range}` : `${def.damage} DMG`)
         : (def.capBonus > 0 ? `${packWt}/${packCap}w` : `${def.weight}w`);
       return `
-        <div class="loadout-tile equipped ${sel}" data-item-id="${it.id}" data-tip-item="${it.id}" data-tip-mode="equip">
+        <div class="loadout-tile equipped ${sel}" data-item-id="${it.id}" title="${def.name} — Click for options">
           <span class="loadout-slot-tag">${label}</span>
           <div class="loadout-icon">${getItemIconSvg(def.id)}</div>
           <div class="loadout-name">${def.name}</div>
@@ -651,54 +755,9 @@ export class DrawerUI {
     const packPct = packCap > 0 ? Math.min(100, Math.round((packWt / packCap) * 100)) : 0;
     const packCls = packPct >= 95 ? "full" : packPct >= 75 ? "heavy" : "";
 
-    const selItem = byId.get(this.selectedItemId) || null;
-    const selDef = selItem ? this.itemMap.get(selItem.defId) : null;
-    let inspectorHtml = `<div class="inv-inspector"><span class="empty-note">Select any item tile to inspect stats &amp; actions.</span></div>`;
-
-    if (selItem && selDef) {
-      const isEq = selItem.loc === LAYOUT.ILOC_EQUIP_MELEE || selItem.loc === LAYOUT.ILOC_EQUIP_RANGED || selItem.loc === LAYOUT.ILOC_EQUIP_BACKPACK;
-      const canEquip = selDef.tags.includes("WEAPON_MELEE") || selDef.tags.includes("WEAPON_RANGED") || selDef.tags.includes("CONTAINER");
-      const canUse = selDef.tags.includes("CONSUMABLE");
-      const isWater = selDef.tags.includes("WATER_CLEAN") || selDef.tags.includes("WATER_DIRTY");
-      const isFood = selDef.tags.includes("FOOD");
-      const useLabel = isWater ? "Drink" : isFood ? "Eat" : "Use";
-      const canRepair = selItem.maxDur > 0 && !selDef.tags.includes("PERISHABLE") && selItem.dur < selItem.maxDur;
-
-      const btns = [];
-      if (canEquip) {
-        btns.push(`<button class="${isEq ? "btn-dim" : "btn-primary"}" data-action="equip" data-id="${selItem.id}">${isEq ? "Unequip" : "Equip"}</button>`);
-      }
-      if (canUse) {
-        btns.push(`<button class="btn-good" data-action="use" data-id="${selItem.id}">${useLabel}</button>`);
-      }
-      if (canRepair) {
-        btns.push(`<button class="btn-primary" ${hasRepairMat ? "" : "disabled"} data-action="repair" data-id="${selItem.id}" title="Costs 1 Metal or Wood (+50% durability)">Repair</button>`);
-      }
-      if (eqBp > 0 && !isEq) {
-        const inContainer = selItem.loc === LAYOUT.ILOC_IN_CONTAINER;
-        btns.push(`<button data-action="stash" data-id="${selItem.id}">${inContainer ? "To Pockets" : "To Pack"}</button>`);
-      }
-      btns.push(`<button class="btn-dim" data-action="drop" data-id="${selItem.id}">Drop</button>`);
-      btns.push(`<button class="btn-help-icon" data-action="help_item" data-id="${selItem.id}" data-def="${selDef.id}" title="Open full item details &amp; recipe guide">?</button>`);
-
-      inspectorHtml = `
-        <div class="inv-inspector">
-          <div class="inspector-top">
-            <span class="item-icon">${getItemIconSvg(selDef.id)}</span>
-            <div style="min-width:0; flex:1;">
-              <div class="inspector-title">${selDef.name}${selItem.qty > 1 ? ` ×${selItem.qty}` : ""}</div>
-              <div class="inspector-sub">${selDef.desc}</div>
-            </div>
-          </div>
-          <div class="stat-pills">${this._statPillsHtml(selDef, selItem)}</div>
-          <div class="inspector-actions">${btns.join("")}</div>
-        </div>
-      `;
-    }
-
     this.dom.invBody.innerHTML = `
       <div class="inv-card gear-card">
-        <div class="card-banner"><span>Equipped Loadout</span><span>Click to inspect</span></div>
+        <div class="card-banner"><span>Equipped Loadout</span><span>Click item for menu</span></div>
         <div class="loadout-strip">
           ${renderLoadoutSlot("Melee", eqMelee)}
           ${renderLoadoutSlot("Ranged", eqRanged)}
@@ -724,11 +783,9 @@ export class DrawerUI {
           </div>
           ${inPack.length
             ? `<div class="item-grid">${inPack.map((it) => this._renderTile(it, "", "inv")).join("")}</div>`
-            : `<div class="empty-note">Separate 100w pack space — click 'To Pack' to move items here.</div>`}
+            : `<div class="empty-note">Separate 100w pack space — click any pocket item and choose 'Move to Pack'.</div>`}
         </div>
       ` : ""}
-
-      ${inspectorHtml}
     `;
   }
 
@@ -779,9 +836,9 @@ export class DrawerUI {
         reqPills.push(`<span class="req-pill ${hasTool ? "met" : "unmet"}">${hasTool ? "✓" : "✗"} Tool: [${rec.toolTag}]</span>`);
       }
 
-      const tipAttr = outDef ? `data-tip-def="${outDef.id}" data-tip-mode="craft"` : "";
+      const sel = rec.id === this.selectedRecipeId ? "selected" : "";
       return `
-        <div class="recipe-row ${ready ? "ready" : "missing"}" ${tipAttr}>
+        <div class="recipe-row ${ready ? "ready" : "missing"} ${sel}" data-recipe-id="${rec.id}" title="Click for Craft &amp; ? Info options">
           <div class="item-left">
             <span class="item-icon">${getItemIconSvg(outDef ? outDef.id : 0)}</span>
             <div class="item-info">
@@ -791,8 +848,7 @@ export class DrawerUI {
             </div>
           </div>
           <div class="item-actions">
-            ${outDef ? `<button class="btn-help-icon" data-action="help_item" data-id="0" data-def="${outDef.id}" title="Item guide">?</button>` : ""}
-            <button class="${ready ? "btn-good" : ""}" ${ready ? "" : "disabled"} data-action="craft" data-id="${rec.id}">${placesFire ? "Light" : "Craft"}</button>
+            <span class="req-pill ${ready ? "met" : "unmet"}">${ready ? (placesFire ? "✓ Light" : "✓ Ready") : "Missing"}</span>
           </div>
         </div>
       `;

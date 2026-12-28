@@ -248,11 +248,11 @@
     "heal": 12,
     "hunger": 42,
     "thirst": 8,
-    "maxDur": 14000,
+    "maxDur": 30000,
     "capBonus": 0,
     "maxStack": 15,
     "visModel": 0,
-    "desc": "Prepared herbal trail mix (+42 Food, +8 Water, +12 HP). Lasts ~3.5 days."
+    "desc": "Prepared herbal trail mix (+42 Food, +8 Water, +12 HP). Lasts ~2.5 days."
   },
   {
     "id": 16,
@@ -265,11 +265,11 @@
     "heal": 2,
     "hunger": 22,
     "thirst": 0,
-    "maxDur": 4800,
+    "maxDur": 9000,
     "capBonus": 0,
     "maxStack": 15,
     "visModel": 0,
-    "desc": "Fresh game meat (~1.2 days shelf life). Roast at a Campfire so it lasts 3 days!"
+    "desc": "Fresh game meat (~18h shelf life). Roast at a Campfire so it lasts over 2 days!"
   },
   {
     "id": 17,
@@ -299,11 +299,11 @@
     "heal": 22,
     "hunger": 65,
     "thirst": 0,
-    "maxDur": 12000,
+    "maxDur": 28000,
     "capBonus": 0,
     "maxStack": 15,
     "visModel": 0,
-    "desc": "Fire-seared roast (+65 Food, +22 HP). Lasts ~3 full days."
+    "desc": "Fire-seared roast (+65 Food, +22 HP). Lasts over 2 full days."
   },
   {
     "id": 19,
@@ -367,7 +367,7 @@
     "heal": 0,
     "hunger": 0,
     "thirst": 0,
-    "maxDur": 2000,
+    "maxDur": 4500,
     "capBonus": 0,
     "maxStack": 1,
     "visModel": 5,

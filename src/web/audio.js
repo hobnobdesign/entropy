@@ -11,17 +11,8 @@ export class SoundEngine {
     this.master = null;
     this.compressor = null;
     this.noiseBuf = null;
-    this.pinkBuf = null;
     this.muted = false;
     this.volume = 0.72;
-
-    // Gentle living ambient layer (wilderness breeze + campfire crackle timer)
-    this._windGain = null;
-    this._windFilter = null;
-    this._nearFire = false;
-    this._torchLit = false;
-    this._isNight = false;
-    this._ambienceTimer = null;
     this._lastDistantMs = 0;
   }
 
@@ -47,7 +38,6 @@ export class SoundEngine {
     this.master.connect(this.ctx.destination);
 
     this._buildNoiseBuffers();
-    this._startAmbience();
   }
 
   toggleMute() {
@@ -62,106 +52,14 @@ export class SoundEngine {
     const sr = this.ctx.sampleRate;
     const len = sr * 2;
     this.noiseBuf = this.ctx.createBuffer(1, len, sr);
-    this.pinkBuf = this.ctx.createBuffer(1, len, sr);
     const w = this.noiseBuf.getChannelData(0);
-    const p = this.pinkBuf.getChannelData(0);
-
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
     for (let i = 0; i < len; i++) {
-      const white = Math.random() * 2 - 1;
-      w[i] = white;
-      // Paul Kellet's warm pink noise approximation
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      p[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.055;
-      b6 = white * 0.115926;
+      w[i] = Math.random() * 2 - 1;
     }
   }
 
-  _startAmbience() {
-    if (!this.ctx || !this.pinkBuf) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.pinkBuf;
-    src.loop = true;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = "bandpass";
-    filter.frequency.value = 340;
-    filter.Q.value = 0.65;
-
-    const gain = this.ctx.createGain();
-    gain.gain.value = 0.042;
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.compressor);
-    src.start();
-
-    this._windFilter = filter;
-    this._windGain = gain;
-
-    // Subtle living fire crackles & soft night crickets / daytime breeze swell
-    this._ambienceTimer = window.setInterval(() => {
-      if (!this.ctx || this.ctx.state !== "running" || this.muted) return;
-      const now = this.ctx.currentTime;
-      if (this._windFilter) {
-        const targetFreq = this._isNight ? 240 + Math.random() * 90 : 320 + Math.random() * 140;
-        this._windFilter.frequency.setTargetAtTime(targetFreq, now, 1.4);
-      }
-      if ((this._nearFire || this._torchLit) && Math.random() < 0.72) {
-        this._playFireCrackle(this._nearFire ? 0.11 : 0.055);
-      } else if (this._isNight && Math.random() < 0.25) {
-        this._playCricketChirp();
-      }
-    }, 650);
-  }
-
-  updateAmbience(lightLevel, nearFire, torchLit) {
-    this._isNight = lightLevel <= 45;
-    this._nearFire = nearFire;
-    this._torchLit = torchLit;
-    if (this._windGain && this.ctx) {
-      this._windGain.gain.setTargetAtTime(this._isNight ? 0.032 : 0.045, this.ctx.currentTime, 0.8);
-    }
-  }
-
-  _playFireCrackle(vol = 0.09) {
-    const now = this.ctx.currentTime;
-    const n = this.ctx.createBufferSource();
-    n.buffer = this.noiseBuf;
-    const f = this.ctx.createBiquadFilter();
-    f.type = "bandpass";
-    f.frequency.value = 1800 + Math.random() * 2400;
-    f.Q.value = 3.2;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(vol * (0.6 + Math.random() * 0.6), now + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.028 + Math.random() * 0.03);
-    n.connect(f); f.connect(g); g.connect(this.compressor);
-    n.start(now, Math.random() * 1.5, 0.07);
-  }
-
-  _playCricketChirp() {
-    const now = this.ctx.currentTime;
-    const pan = this.ctx.createStereoPanner();
-    pan.pan.value = (Math.random() * 2 - 1) * 0.75;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    const osc = this.ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.value = 4150 + Math.random() * 320;
-    for (let i = 0; i < 3; i++) {
-      const t = now + i * 0.065;
-      g.gain.linearRampToValueAtTime(0.014, t + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-    }
-    osc.connect(g); g.connect(pan); pan.connect(this.compressor);
-    osc.start(now);
-    osc.stop(now + 0.25);
+  updateAmbience() {
+    // Background ambient noise intentionally silent; crisp foley & footsteps only!
   }
 
   _makeBus(pan = 0, gainVal = 1.0, muffled = false) {
