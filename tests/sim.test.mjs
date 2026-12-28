@@ -1007,3 +1007,81 @@ test("distant unseen entities moving within hearing range emit EVT_ENTITY_SOUND 
   assert.ok(sample.y1 >= 0 && sample.y1 <= 4, `Expected valid terrain ID (${sample.y1})`);
   assert.ok(sample.value >= 1, `Expected valid entity kind (${sample.value})`);
 });
+
+test("picking up an item already in Backpack merges into Backpack, and crafting works directly from Backpack using closest-to-spoilage food first", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Equip Canvas Backpack (defId=12)
+  const bpId = 152;
+  const bpAddr = LAYOUT.ITEMS_BASE + bpId * LAYOUT.ITEM_INST_STRIDE;
+  sim.view.setUint16(bpAddr + LAYOUT.ITEM_OFF_DEF_ID, 12, true);
+  sim.view.setUint8(bpAddr + LAYOUT.ITEM_OFF_LOC, LAYOUT.ILOC_INVENTORY);
+  sim.view.setInt16(bpAddr + LAYOUT.ITEM_OFF_QTY, 1, true);
+  sim.view.setInt16(bpAddr + LAYOUT.ITEM_OFF_OWNER, 1, true);
+  sim.queueCommand(LAYOUT.CMD_EQUIP_ITEM, bpId);
+  sim.exports.step();
+  assert.equal(sim.readHdr(LAYOUT.HDR_EQ_BACKPACK_ITEM), bpId);
+
+  // Stash Scrap Metal (defId=5, qty=1) in Backpack, then pick up Scrap Metal x2 at (33, 32) -> MUST merge into Backpack, NOT Pockets!
+  const bpMetalId = 153;
+  const bmAddr = LAYOUT.ITEMS_BASE + bpMetalId * LAYOUT.ITEM_INST_STRIDE;
+  sim.view.setUint16(bmAddr + LAYOUT.ITEM_OFF_DEF_ID, 5, true);
+  sim.view.setUint8(bmAddr + LAYOUT.ITEM_OFF_LOC, LAYOUT.ILOC_IN_CONTAINER);
+  sim.view.setInt16(bmAddr + LAYOUT.ITEM_OFF_X, 1, true);
+  sim.view.setInt16(bmAddr + LAYOUT.ITEM_OFF_Y, bpId, true);
+  sim.view.setInt16(bmAddr + LAYOUT.ITEM_OFF_QTY, 1, true);
+  sim.view.setInt16(bmAddr + LAYOUT.ITEM_OFF_OWNER, 0, true);
+
+  const groundMetal = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_GROUND && it.defId === 5 && it.x === 33 && it.y === 32);
+  assert.ok(groundMetal, "Expected Scrap Metal at (33, 32)");
+  sim.queueCommand(LAYOUT.CMD_PICKUP_ITEM, groundMetal.id);
+  sim.exports.step();
+
+  const packMetals = sim.readAllItems().filter((it) => it.loc === LAYOUT.ILOC_IN_CONTAINER && it.y === bpId && it.defId === 5);
+  const pktMetals  = sim.readAllItems().filter((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 5);
+  assert.equal(packMetals.length, 1, "Picked-up Scrap Metal must merge directly into existing Backpack stack");
+  assert.equal(packMetals[0].qty, 3, "Backpack Scrap Metal stack should grow from 1 -> 3");
+  assert.equal(pktMetals.length, 0, "Pockets must NOT receive a duplicate Scrap Metal stack");
+
+  // Place a Campfire adjacent, put 2 Raw Meat stacks in Backpack (stale dur=1200 & fresh dur=8800) + existing Roasted Meat in Pockets
+  // Crafting Roasted Meat MUST consume the stale Raw Meat (dur=1200) first, NEVER Canned Rations or existing Roasted Meat!
+  const branch = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 4);
+  sim.view.setInt16(LAYOUT.ITEMS_BASE + branch.id * LAYOUT.ITEM_INST_STRIDE + LAYOUT.ITEM_OFF_QTY, 2, true);
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 12); // Build Campfire
+  sim.exports.step();
+
+  const staleMeatId = 154;
+  const smAddr = LAYOUT.ITEMS_BASE + staleMeatId * LAYOUT.ITEM_INST_STRIDE;
+  sim.view.setUint16(smAddr + LAYOUT.ITEM_OFF_DEF_ID, 16, true);
+  sim.view.setUint8(smAddr + LAYOUT.ITEM_OFF_LOC, LAYOUT.ILOC_IN_CONTAINER);
+  sim.view.setInt16(smAddr + LAYOUT.ITEM_OFF_X, 1, true);
+  sim.view.setInt16(smAddr + LAYOUT.ITEM_OFF_Y, bpId, true);
+  sim.view.setInt16(smAddr + LAYOUT.ITEM_OFF_DUR, 1200, true);
+  sim.view.setInt16(smAddr + LAYOUT.ITEM_OFF_MAX_DUR, 9000, true);
+  sim.view.setInt16(smAddr + LAYOUT.ITEM_OFF_QTY, 1, true);
+
+  const freshMeatId = 155;
+  const fmAddr = LAYOUT.ITEMS_BASE + freshMeatId * LAYOUT.ITEM_INST_STRIDE;
+  sim.view.setUint16(fmAddr + LAYOUT.ITEM_OFF_DEF_ID, 16, true);
+  sim.view.setUint8(fmAddr + LAYOUT.ITEM_OFF_LOC, LAYOUT.ILOC_IN_CONTAINER);
+  sim.view.setInt16(fmAddr + LAYOUT.ITEM_OFF_X, 1, true);
+  sim.view.setInt16(fmAddr + LAYOUT.ITEM_OFF_Y, bpId, true);
+  sim.view.setInt16(fmAddr + LAYOUT.ITEM_OFF_DUR, 8800, true);
+  sim.view.setInt16(fmAddr + LAYOUT.ITEM_OFF_MAX_DUR, 9000, true);
+  sim.view.setInt16(fmAddr + LAYOUT.ITEM_OFF_QTY, 1, true);
+
+  // Craft Roasted Meat #1 -> consumes staleMeatId (dur=1200), leaves freshMeatId (dur=8800) & Canned Rations intact!
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 9);
+  sim.exports.step();
+  assert.equal(sim.readAllItems().some((it) => it.id === staleMeatId), false, "Closest-to-spoilage Raw Meat must be consumed first");
+  assert.equal(sim.readAllItems().some((it) => it.id === freshMeatId), true, "Fresh Raw Meat must be preserved");
+  assert.equal(sim.readAllItems().some((it) => it.defId === 14 && it.loc === LAYOUT.ILOC_INVENTORY), true, "Canned Rations must be preserved");
+
+  // Craft Roasted Meat #2 -> consumes freshMeatId, NEVER eats Roasted Meat #1, so Roasted Meat count grows 1 -> 2!
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 9);
+  sim.exports.step();
+  const roasts = sim.readAllItems().filter((it) => it.defId === 18 && (it.loc === LAYOUT.ILOC_INVENTORY || it.loc === LAYOUT.ILOC_IN_CONTAINER));
+  const totalRoastQty = roasts.reduce((s, r) => s + r.qty, 0);
+  assert.equal(totalRoastQty, 2, "Crafting a 2nd Roasted Meat must grow total Roasted Meat count from 1 -> 2 without self-consuming");
+});

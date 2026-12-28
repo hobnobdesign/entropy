@@ -150,6 +150,7 @@ export class DrawerUI {
     this.craftFilter = "all";
     this.selectedItemId = -1;
     this.selectedRecipeId = -1;
+    this.dragPayload = null;
     this._itemById = new Map();
     this._lastBridge = null;
     this._activeStatuses = [];
@@ -268,6 +269,88 @@ export class DrawerUI {
     this.dom.btnContextClose.addEventListener("click", () => this.closeContextModal());
     this.dom.contextBackdrop.addEventListener("click", (e) => {
       if (e.target === this.dom.contextBackdrop) this.closeContextModal();
+    });
+
+    // Native HTML5 Drag & Drop across Inventory (Pockets <-> Backpack <-> Loadout <-> Drop) & Nearby Loot!
+    this._bindDragAndDrop();
+  }
+
+  _bindDragAndDrop() {
+    const startDrag = (e) => {
+      const el = e.target.closest("[data-drag-id]");
+      if (!el) return;
+      const id = Number(el.dataset.dragId);
+      const src = el.dataset.dragSrc || "pockets";
+      if (id <= 0) return;
+      this.closeActionMenu();
+      this.dragPayload = { id, src };
+      el.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", JSON.stringify(this.dragPayload));
+      }
+      const dropZone = this.dom.invBody.querySelector('[data-drop-zone="drop"]');
+      if (dropZone && src !== "loot") dropZone.classList.remove("hidden");
+    };
+
+    const endDrag = () => {
+      this.dragPayload = null;
+      document.querySelectorAll(".dragging").forEach((el) => el.classList.remove("dragging"));
+      document.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+      const dropZone = this.dom.invBody.querySelector('[data-drop-zone="drop"]');
+      if (dropZone) dropZone.classList.add("hidden");
+    };
+
+    this.dom.invBody.addEventListener("dragstart", startDrag);
+    this.dom.proximityBody.addEventListener("dragstart", startDrag);
+    document.addEventListener("dragend", endDrag);
+
+    this.dom.invBody.addEventListener("dragover", (e) => {
+      if (!this.dragPayload) return;
+      const zone = e.target.closest("[data-drop-zone]");
+      if (!zone) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      this.dom.invBody.querySelectorAll(".drag-over").forEach((el) => {
+        if (el !== zone) el.classList.remove("drag-over");
+      });
+      zone.classList.add("drag-over");
+    });
+
+    this.dom.invBody.addEventListener("dragleave", (e) => {
+      const zone = e.target.closest("[data-drop-zone]");
+      if (zone && !zone.contains(e.relatedTarget)) {
+        zone.classList.remove("drag-over");
+      }
+    });
+
+    this.dom.invBody.addEventListener("drop", (e) => {
+      if (!this.dragPayload) return;
+      const zone = e.target.closest("[data-drop-zone]");
+      if (!zone) return;
+      e.preventDefault();
+      const target = zone.dataset.dropZone;
+      const { id, src } = this.dragPayload;
+      endDrag();
+
+      if (src === "loot") {
+        if (target === "pockets" || target === "pack" || target === "equip") {
+          this.onAction("pickup", id);
+        }
+        return;
+      }
+
+      if (target === "drop") {
+        this.onAction("drop", id);
+      } else if (target === "pack" && src === "pockets") {
+        this.onAction("stash", id);
+      } else if (target === "pockets" && src === "pack") {
+        this.onAction("stash", id);
+      } else if (target === "pockets" && src === "equip") {
+        this.onAction("equip", id);
+      } else if (target === "equip" && (src === "pockets" || src === "pack")) {
+        this.onAction("equip", id);
+      }
     });
   }
 
@@ -622,19 +705,29 @@ export class DrawerUI {
       this.dom.packText.textContent = `${packWt}/${packCap}`;
     }
 
+    // Preserve scroll positions across all drawer bodies so re-renders NEVER jiggle!
+    const invScroll = this.dom.invBody.scrollTop;
+    const craftScroll = this.dom.craftBody.scrollTop;
+    const proxScroll = this.dom.proximityBody.scrollTop;
+    const skillsScroll = this.dom.skillsBody.scrollTop;
+
     this.proximityVisible = totalNearby > 0;
     this._renderProximityPanel(corpses, nearbyGround, nearbyCorpseItems, totalNearby);
     this._syncVisibility();
 
     if (this.invOpen) {
       this._renderInventory(items, pktWt, pktCap, packWt, packCap, eqMelee, eqRanged, eqBp);
+      this.dom.invBody.scrollTop = invScroll;
     }
     if (this.craftOpen) {
       this._renderCrafting(bridge, items, nearFire);
+      this.dom.craftBody.scrollTop = craftScroll;
     }
     if (this.skillsOpen) {
       this._renderSkills(skillState);
+      this.dom.skillsBody.scrollTop = skillsScroll;
     }
+    this.dom.proximityBody.scrollTop = proxScroll;
   }
 
   _categoryClass(def) {
@@ -682,17 +775,18 @@ export class DrawerUI {
     return pills.join("");
   }
 
-  _renderTile(it, extraClass = "", mode = "inv") {
+  _renderTile(it, extraClass = "", mode = "inv", dragSrc = "pockets") {
     const def = this.itemMap.get(it.defId);
     if (!def) return "";
     const sel = mode === "inv" && it.id === this.selectedItemId ? "selected" : "";
     const qtyBadge = it.qty > 1 ? `<span class="tile-qty">×${it.qty}</span>` : "";
     const clickAttr = mode === "pickup" ? `data-pickup-id="${it.id}"` : `data-item-id="${it.id}"`;
+    const src = mode === "pickup" ? "loot" : dragSrc;
     const titleHint = mode === "pickup"
-      ? `${def.name}${it.qty > 1 ? ` ×${it.qty}` : ""} — Click to pick up`
-      : `${def.name}${it.qty > 1 ? ` ×${it.qty}` : ""} — Click for options`;
+      ? `${def.name}${it.qty > 1 ? ` ×${it.qty}` : ""} — Click or drag into Inventory`
+      : `${def.name}${it.qty > 1 ? ` ×${it.qty}` : ""} — Click for options or drag to move/equip/drop`;
     return `
-      <div class="item-tile ${extraClass} ${sel}" ${clickAttr} title="${titleHint}">
+      <div class="item-tile ${extraClass} ${sel}" draggable="true" data-drag-id="${it.id}" data-drag-src="${src}" ${clickAttr} title="${titleHint}">
         <span class="tile-cat-dot ${this._categoryClass(def)}"></span>
         ${qtyBadge}
         ${getItemIconSvg(def.id)}
@@ -769,7 +863,7 @@ export class DrawerUI {
         ? (def.range > 1 ? `${def.damage} DMG · R${def.range}` : `${def.damage} DMG`)
         : (def.capBonus > 0 ? `${packWt}/${packCap}w` : `${def.weight}w`);
       return `
-        <div class="loadout-tile equipped ${sel}" data-item-id="${it.id}" title="${def.name} — Click for options">
+        <div class="loadout-tile equipped ${sel}" draggable="true" data-drag-id="${it.id}" data-drag-src="equip" data-item-id="${it.id}" title="${def.name} — Click for options or drag to Pockets/Map">
           <span class="loadout-slot-tag">${label}</span>
           <div class="loadout-icon">${getItemIconSvg(def.id)}</div>
           <div class="loadout-name">${def.name}</div>
@@ -785,8 +879,8 @@ export class DrawerUI {
     const packCls = packPct >= 95 ? "full" : packPct >= 75 ? "heavy" : "";
 
     this.dom.invBody.innerHTML = `
-      <div class="inv-card gear-card">
-        <div class="card-banner"><span>Equipped Loadout</span><span>Click item for menu</span></div>
+      <div class="inv-card gear-card" data-drop-zone="equip">
+        <div class="card-banner"><span>Equipped Loadout</span><span>Click or drag gear</span></div>
         <div class="loadout-strip">
           ${renderLoadoutSlot("Melee", eqMelee)}
           ${renderLoadoutSlot("Ranged", eqRanged)}
@@ -794,35 +888,38 @@ export class DrawerUI {
         </div>
       </div>
 
-      <div class="inv-card pockets-card">
+      <div class="inv-card pockets-card" data-drop-zone="pockets">
         <div class="card-banner">
           <span>Pockets (${pockets.length})</span>
           <span>${pktWt}/${pktCap}w<span class="weight-mini"><span class="weight-mini-fill ${pktCls}" style="width:${pktPct}%"></span></span></span>
         </div>
         ${pockets.length
-          ? `<div class="item-grid">${pockets.map((it) => this._renderTile(it, "", "inv")).join("")}</div>`
-          : `<div class="empty-note">Your pockets are empty.</div>`}
+          ? `<div class="item-grid">${pockets.map((it) => this._renderTile(it, "", "inv", "pockets")).join("")}</div>`
+          : `<div class="empty-note">Your pockets are empty (drag items here).</div>`}
       </div>
 
       ${eqBp > 0 ? `
-        <div class="inv-card pack-card">
+        <div class="inv-card pack-card" data-drop-zone="pack">
           <div class="card-banner">
             <span>Canvas Backpack (${inPack.length})</span>
             <span>${packWt}/${packCap}w<span class="weight-mini"><span class="weight-mini-fill ${packCls}" style="width:${packPct}%"></span></span></span>
           </div>
           ${inPack.length
-            ? `<div class="item-grid">${inPack.map((it) => this._renderTile(it, "", "inv")).join("")}</div>`
-            : `<div class="empty-note">Separate 100w pack space — click any pocket item and choose 'Move to Pack'.</div>`}
+            ? `<div class="item-grid">${inPack.map((it) => this._renderTile(it, "", "inv", "pack")).join("")}</div>`
+            : `<div class="empty-note">Drag any pocket item here to store in your 100w Backpack.</div>`}
         </div>
       ` : ""}
+
+      <div class="drop-ground-zone hidden" data-drop-zone="drop">Drop Here (or onto Map) to Discard</div>
     `;
   }
 
-  _countTagMaterials(items, tagName) {
+  _countTagMaterials(items, tagName, excludeDefId = 0) {
     if (!tagName) return 0;
     let total = 0;
     for (const it of items) {
       if (it.loc !== LAYOUT.ILOC_INVENTORY && it.loc !== LAYOUT.ILOC_IN_CONTAINER) continue;
+      if (excludeDefId > 0 && it.defId === excludeDefId) continue;
       const def = this.itemMap.get(it.defId);
       if (def && def.tags.includes(tagName)) total += it.qty;
     }
@@ -864,12 +961,12 @@ export class DrawerUI {
         reqPills.push(`<span class="req-pill ${nearFire ? "met" : "unmet"}">${nearFire ? "✓ Near Campfire" : "✗ Needs Campfire"}</span>`);
       }
       if (rec.reqTag1 && rec.reqCount1 > 0) {
-        const have1 = this._countTagMaterials(items, rec.reqTag1);
+        const have1 = this._countTagMaterials(items, rec.reqTag1, rec.outputDefId || 0);
         const ok1 = have1 >= rec.reqCount1;
         reqPills.push(`<span class="req-pill ${ok1 ? "met" : "unmet"}">${ok1 ? "✓" : "✗"} ${have1}/${rec.reqCount1} [${rec.reqTag1}]</span>`);
       }
       if (rec.reqTag2 && rec.reqCount2 > 0) {
-        const have2 = this._countTagMaterials(items, rec.reqTag2);
+        const have2 = this._countTagMaterials(items, rec.reqTag2, rec.outputDefId || 0);
         const ok2 = have2 >= rec.reqCount2;
         reqPills.push(`<span class="req-pill ${ok2 ? "met" : "unmet"}">${ok2 ? "✓" : "✗"} ${have2}/${rec.reqCount2} [${rec.reqTag2}]</span>`);
       }

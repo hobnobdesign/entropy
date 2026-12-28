@@ -223,6 +223,7 @@ async function boot() {
     else return;
     bridge.step();
     handleEvents();
+    syncDirtyState();
   });
 
   function setShootMode(enabled) {
@@ -613,6 +614,7 @@ async function boot() {
           playerVis.x = ev.x0;
           playerVis.y = ev.y0;
           audio.playFootstep(terrain, { pan: 0, volume: 0.62 });
+          drawerUI.render(bridge);
         } else {
           const px = bridge.readHdr(LAYOUT.HDR_PLAYER_X);
           const py = bridge.readHdr(LAYOUT.HDR_PLAYER_Y);
@@ -757,6 +759,7 @@ async function boot() {
           const name = KIND_NAMES[ev.value] || "Hostile";
           appendLog(tick, `${name} slain! Step near the body to loot it.`, "good");
           spawnPopup(ev.x0, ev.y0, "KILL!", "kill", 1.45);
+          drawerUI.render(bridge);
         }
       } else if (ev.type === LAYOUT.EVT_ITEM_PICKED) {
         const def = itemMap.get(ev.value);
@@ -904,7 +907,7 @@ async function boot() {
       drawerUI.renderStatusBar(bridge);
     }
 
-    if (dirty & (LAYOUT.DIRTY_INVENTORY | LAYOUT.DIRTY_SKILLS | LAYOUT.DIRTY_HEADER)) {
+    if (dirty & (LAYOUT.DIRTY_INVENTORY | LAYOUT.DIRTY_SKILLS)) {
       drawerUI.render(bridge);
     }
 
@@ -980,6 +983,23 @@ async function boot() {
   window.addEventListener("keyup", (e) => keys.delete(e.code));
 
   dom.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  dom.canvas.addEventListener("dragover", (e) => {
+    if (drawerUI.dragPayload && drawerUI.dragPayload.src !== "loot") {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    }
+  });
+  dom.canvas.addEventListener("drop", (e) => {
+    if (!drawerUI.dragPayload || drawerUI.dragPayload.src === "loot") return;
+    e.preventDefault();
+    const { id } = drawerUI.dragPayload;
+    drawerUI.dragPayload = null;
+    audio.playDrop();
+    bridge.queueCommand(LAYOUT.CMD_DROP_ITEM, id);
+    bridge.step();
+    handleEvents();
+    syncDirtyState();
+  });
   dom.canvas.addEventListener("mouseleave", () => {
     mouseOnCanvas = false;
     syncHoverAndOverlay();

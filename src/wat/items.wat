@@ -797,11 +797,61 @@
     )
   )
 
+  ;; Choose best container for adding `qty` of `def_id` (freshness `dur`) to player:
+  ;;   1. Equipped Backpack FIRST if Backpack already holds a mergeable stack of `def_id` and has weight room!
+  ;;   2. Pockets if Pockets have weight room!
+  ;;   3. Equipped Backpack if Backpack has weight room!
+  ;;   0 = Overburdened (neither container has weight room).
+  (func $player_choose_dest_loc (param $def_id i32) (param $qty i32) (param $dur i32) (result i32)
+    (local $wt i32)
+    (local $bp_id i32)
+    (local $pid i32)
+
+    (local.set $wt (i32.mul (call $idef_weight (local.get $def_id)) (local.get $qty)))
+    (local.set $bp_id (i32.load (global.get $HDR_EQ_BACKPACK_ITEM)))
+    (local.set $pid   (i32.load (global.get $HDR_PLAYER_ID)))
+
+    ;; Priority 1: Already stacked in Backpack & Backpack has room -> keep organized in Backpack!
+    (if (i32.and
+          (i32.gt_s (local.get $bp_id) (i32.const 0))
+          (i32.le_s (i32.add (i32.load (global.get $HDR_PACK_WEIGHT)) (local.get $wt))
+                    (i32.load (global.get $HDR_PACK_CAPACITY))))
+      (then
+        (if (i32.gt_s
+              (call $item_find_merge_slot
+                (local.get $def_id) (global.get $ILOC_IN_CONTAINER)
+                (local.get $pid) (local.get $bp_id) (i32.const 0)
+                (local.get $qty) (local.get $dur)
+              )
+              (i32.const 0))
+          (then (return (global.get $ILOC_IN_CONTAINER)))
+        )
+      )
+    )
+
+    ;; Priority 2: Pockets have weight room
+    (if (i32.le_s (i32.add (i32.load (global.get $HDR_CARRY_WEIGHT)) (local.get $wt))
+                  (i32.load (global.get $HDR_CARRY_CAPACITY)))
+      (then (return (global.get $ILOC_INVENTORY)))
+    )
+
+    ;; Priority 3: Overflow into equipped Backpack
+    (if (i32.and
+          (i32.gt_s (local.get $bp_id) (i32.const 0))
+          (i32.le_s (i32.add (i32.load (global.get $HDR_PACK_WEIGHT)) (local.get $wt))
+                    (i32.load (global.get $HDR_PACK_CAPACITY))))
+      (then (return (global.get $ILOC_IN_CONTAINER)))
+    )
+
+    (i32.const 0)
+  )
+
   ;; -------------------------------------------------------------------------
   ;; Stack-Aware Tag-Based Crafting Verification & Execution
   ;; -------------------------------------------------------------------------
   (func $can_craft_recipe (export "can_craft_recipe") (param $recipe_id i32) (result i32)
     (local $raddr i32)
+    (local $out_def i32)
     (local $req1 i32)
     (local $cnt1 i32)
     (local $req2 i32)
@@ -812,6 +862,7 @@
     (local $m2 i32)
     (local $both i32)
     (local $id i32)
+    (local $def_id i32)
     (local $tags i32)
     (local $qty i32)
     (local $ok1 i32)
@@ -822,10 +873,11 @@
                 (i32.ge_s (local.get $recipe_id) (global.get $RECIPE_DEF_MAX)))
       (then (return (i32.const 0)))
     )
-    (local.set $raddr (call $rdef_addr (local.get $recipe_id)))
-    (local.set $rflags (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_FLAGS))))
+    (local.set $raddr   (call $rdef_addr (local.get $recipe_id)))
+    (local.set $out_def (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_OUT_DEF_ID))))
+    (local.set $rflags  (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_FLAGS))))
     (if (i32.and
-          (i32.eqz (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_OUT_DEF_ID))))
+          (i32.eqz (local.get $out_def))
           (i32.eqz (i32.and (local.get $rflags) (global.get $RFLAG_PLACES_FIRE))))
       (then (return (i32.const 0)))
     )
@@ -854,12 +906,15 @@
         (br_if $done (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
         (if (call $item_is_carried (local.get $id))
           (then
-            (local.set $tags (call $idef_tags (call $item_def_id (local.get $id))))
-            (local.set $qty  (call $item_qty (local.get $id)))
+            (local.set $def_id (call $item_def_id (local.get $id)))
+            (local.set $tags   (call $idef_tags (local.get $def_id)))
+            (local.set $qty    (call $item_qty (local.get $id)))
             (if (i32.ne (i32.and (local.get $tags) (local.get $tool)) (i32.const 0))
               (then (local.set $has_tool (i32.const 1)))
             )
-            (if (call $item_is_craft_material (local.get $id))
+            ;; Count ALL unequipped materials across Pockets AND Backpack, excluding self-output (e.g. Roasted Meat -> Roasted Meat)!
+            (if (i32.and (call $item_is_craft_material (local.get $id))
+                         (i32.or (i32.eqz (local.get $out_def)) (i32.ne (local.get $def_id) (local.get $out_def))))
               (then
                 (local.set $ok1 (i32.and (i32.gt_s (local.get $cnt1) (i32.const 0))
                                          (i32.ne (i32.and (local.get $tags) (local.get $req1)) (i32.const 0))))
@@ -894,14 +949,20 @@
     )
   )
 
-  ;; Consume `count` total units across stackable unequipped carried items matching `tag_mask`.
-  (func $consume_tagged_materials (param $tag_mask i32) (param $count i32) (param $avoid_tag i32)
+  ;; Consume `count` total units across ALL unequipped carried items (Pockets + Backpack) matching `tag_mask`.
+  ;; Skips `exclude_def_id` (so crafting Roasted Meat never eats Roasted Meat!).
+  ;; Always selects the matching perishable closest to spoilage (lowest dur) FIRST before fresh/non-perishable items!
+  (func $consume_tagged_materials (param $tag_mask i32) (param $count i32) (param $avoid_tag i32) (param $exclude_def_id i32)
     (local $rem i32)
     (local $pass i32)
     (local $id i32)
+    (local $def_id i32)
     (local $tags i32)
     (local $qty i32)
     (local $take i32)
+    (local $best_id i32)
+    (local $best_score i32)
+    (local $score i32)
 
     (local.set $rem (local.get $count))
     (local.set $pass (i32.const 0))
@@ -910,28 +971,42 @@
         (br_if $all_done (i32.le_s (local.get $rem) (i32.const 0)))
         (br_if $all_done (i32.ge_s (local.get $pass) (i32.const 2)))
 
-        (local.set $id (i32.const 1))
-        (block $scan_done
-          (loop $scan
-            (br_if $scan_done (i32.le_s (local.get $rem) (i32.const 0)))
-            (br_if $scan_done (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
-            (if (call $item_is_craft_material (local.get $id))
-              (then
-                (local.set $tags (call $idef_tags (call $item_def_id (local.get $id))))
-                (if (i32.ne (i32.and (local.get $tags) (local.get $tag_mask)) (i32.const 0))
+        (block $pick_done
+          (loop $pick_lp
+            (br_if $pick_done (i32.le_s (local.get $rem) (i32.const 0)))
+
+            ;; Find best candidate across Pockets + Backpack:
+            ;;   Perishable items score = dur (0..32767) -> lowest remaining freshness consumed FIRST!
+            ;;   Non-perishable items score = 100000 + id -> consumed only after perishables!
+            (local.set $best_id (i32.const -1))
+            (local.set $best_score (i32.const 2000000000))
+            (local.set $id (i32.const 1))
+            (block $scan_done
+              (loop $scan
+                (br_if $scan_done (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
+                (if (call $item_is_craft_material (local.get $id))
                   (then
-                    (if (i32.or (i32.eq (local.get $pass) (i32.const 1))
-                                (i32.eqz (i32.and (local.get $tags) (local.get $avoid_tag))))
+                    (local.set $def_id (call $item_def_id (local.get $id)))
+                    (if (i32.or (i32.eqz (local.get $exclude_def_id)) (i32.ne (local.get $def_id) (local.get $exclude_def_id)))
                       (then
-                        (local.set $qty (call $item_qty (local.get $id)))
-                        (local.set $take (call $min_i32 (local.get $rem) (local.get $qty)))
-                        (local.set $rem (i32.sub (local.get $rem) (local.get $take)))
-                        (if (i32.ge_s (local.get $take) (local.get $qty))
-                          (then (call $item_free (local.get $id)))
-                          (else
-                            (i32.store16
-                              (i32.add (call $item_addr (local.get $id)) (global.get $ITEM_OFF_QTY))
-                              (i32.sub (local.get $qty) (local.get $take))
+                        (local.set $tags (call $idef_tags (local.get $def_id)))
+                        (if (i32.ne (i32.and (local.get $tags) (local.get $tag_mask)) (i32.const 0))
+                          (then
+                            (if (i32.or (i32.eq (local.get $pass) (i32.const 1))
+                                        (i32.eqz (i32.and (local.get $tags) (local.get $avoid_tag))))
+                              (then
+                                (if (i32.and (i32.ne (i32.and (local.get $tags) (global.get $TAG_PERISHABLE)) (i32.const 0))
+                                             (i32.gt_s (call $item_max_dur (local.get $id)) (i32.const 0)))
+                                  (then (local.set $score (call $max_i32 (i32.const 0) (call $item_dur (local.get $id)))))
+                                  (else (local.set $score (i32.add (i32.const 100000) (local.get $id))))
+                                )
+                                (if (i32.lt_s (local.get $score) (local.get $best_score))
+                                  (then
+                                    (local.set $best_score (local.get $score))
+                                    (local.set $best_id (local.get $id))
+                                  )
+                                )
+                              )
                             )
                           )
                         )
@@ -939,10 +1014,25 @@
                     )
                   )
                 )
+                (local.set $id (i32.add (local.get $id) (i32.const 1)))
+                (br $scan)
               )
             )
-            (local.set $id (i32.add (local.get $id) (i32.const 1)))
-            (br $scan)
+
+            (br_if $pick_done (i32.le_s (local.get $best_id) (i32.const 0)))
+            (local.set $qty (call $item_qty (local.get $best_id)))
+            (local.set $take (call $min_i32 (local.get $rem) (local.get $qty)))
+            (local.set $rem (i32.sub (local.get $rem) (local.get $take)))
+            (if (i32.ge_s (local.get $take) (local.get $qty))
+              (then (call $item_free (local.get $best_id)))
+              (else
+                (i32.store16
+                  (i32.add (call $item_addr (local.get $best_id)) (global.get $ITEM_OFF_QTY))
+                  (i32.sub (local.get $qty) (local.get $take))
+                )
+              )
+            )
+            (br $pick_lp)
           )
         )
         (local.set $pass (i32.add (local.get $pass) (i32.const 1)))
@@ -1022,73 +1112,48 @@
     (local.set $cur_wt (i32.load (global.get $HDR_CARRY_WEIGHT)))
     (local.set $cap    (i32.load (global.get $HDR_CARRY_CAPACITY)))
 
-    ;; Separate Pocket vs Backpack capacity: fit in Pockets first, else overflow straight into equipped Backpack!
-    (if (i32.le_s (i32.add (local.get $cur_wt) (local.get $wt)) (local.get $cap))
+    ;; Smart container routing:
+    ;;   1. Already stacked in equipped Backpack -> merge into Backpack!
+    ;;   2. Pockets if room -> Pockets!
+    ;;   3. Overflow into equipped Backpack!
+    (local.set $id (call $player_choose_dest_loc (local.get $def_id) (local.get $qty) (call $item_dur (local.get $found))))
+    (if (i32.eqz (local.get $id))
       (then
-        (if (i32.eqz (call $ensure_player_ap (global.get $COST_PICKUP_AP) (i32.const 0)))
-          (then (return (i32.const 0)))
+        (call $push_event
+          (global.get $EVT_OVERBURDENED) (i32.load (global.get $HDR_PLAYER_ID))
+          (local.get $px) (local.get $py) (local.get $px) (local.get $py)
+          (local.get $wt) (i32.sub (local.get $cap) (local.get $cur_wt))
         )
-        (local.set $merge_id
-          (call $item_find_merge_slot
-            (local.get $def_id) (global.get $ILOC_INVENTORY)
-            (i32.load (global.get $HDR_PLAYER_ID)) (i32.const 0) (i32.const 0)
-            (local.get $qty) (call $item_dur (local.get $found))
-          )
-        )
-        (if (i32.gt_s (local.get $merge_id) (i32.const 0))
-          (then
-            (call $item_merge_into (local.get $merge_id) (local.get $qty) (call $item_dur (local.get $found)))
-            (call $item_free (local.get $found))
-          )
-          (else
-            (local.set $addr (call $item_addr (local.get $found)))
-            (i32.store8  (i32.add (local.get $addr) (global.get $ITEM_OFF_LOC))   (global.get $ILOC_INVENTORY))
-            (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_X))     (i32.load (global.get $HDR_PLAYER_ID)))
-            (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_Y))     (i32.const 0))
-            (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_OWNER)) (i32.const 0))
-          )
-        )
+        (call $set_dirty (global.get $DIRTY_LOG))
+        (return (i32.const 0))
+      )
+    )
+
+    (if (i32.eqz (call $ensure_player_ap (global.get $COST_PICKUP_AP) (i32.const 0)))
+      (then (return (i32.const 0)))
+    )
+
+    (local.set $merge_id
+      (call $item_find_merge_slot
+        (local.get $def_id) (local.get $id)
+        (i32.load (global.get $HDR_PLAYER_ID))
+        (select (i32.load (global.get $HDR_EQ_BACKPACK_ITEM)) (i32.const 0) (i32.eq (local.get $id) (global.get $ILOC_IN_CONTAINER)))
+        (i32.const 0)
+        (local.get $qty) (call $item_dur (local.get $found))
+      )
+    )
+    (if (i32.gt_s (local.get $merge_id) (i32.const 0))
+      (then
+        (call $item_merge_into (local.get $merge_id) (local.get $qty) (call $item_dur (local.get $found)))
+        (call $item_free (local.get $found))
       )
       (else
-        (if (i32.and
-              (i32.gt_s (i32.load (global.get $HDR_EQ_BACKPACK_ITEM)) (i32.const 0))
-              (i32.le_s (i32.add (i32.load (global.get $HDR_PACK_WEIGHT)) (local.get $wt))
-                        (i32.load (global.get $HDR_PACK_CAPACITY))))
-          (then
-            (if (i32.eqz (call $ensure_player_ap (global.get $COST_PICKUP_AP) (i32.const 0)))
-              (then (return (i32.const 0)))
-            )
-            (local.set $merge_id
-              (call $item_find_merge_slot
-                (local.get $def_id) (global.get $ILOC_IN_CONTAINER)
-                (i32.load (global.get $HDR_PLAYER_ID)) (i32.load (global.get $HDR_EQ_BACKPACK_ITEM)) (i32.const 0)
-                (local.get $qty) (call $item_dur (local.get $found))
-              )
-            )
-            (if (i32.gt_s (local.get $merge_id) (i32.const 0))
-              (then
-                (call $item_merge_into (local.get $merge_id) (local.get $qty) (call $item_dur (local.get $found)))
-                (call $item_free (local.get $found))
-              )
-              (else
-                (local.set $addr (call $item_addr (local.get $found)))
-                (i32.store8  (i32.add (local.get $addr) (global.get $ITEM_OFF_LOC))   (global.get $ILOC_IN_CONTAINER))
-                (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_X))     (i32.load (global.get $HDR_PLAYER_ID)))
-                (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_Y))     (i32.load (global.get $HDR_EQ_BACKPACK_ITEM)))
-                (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_OWNER)) (i32.const 0))
-              )
-            )
-          )
-          (else
-            (call $push_event
-              (global.get $EVT_OVERBURDENED) (i32.load (global.get $HDR_PLAYER_ID))
-              (local.get $px) (local.get $py) (local.get $px) (local.get $py)
-              (local.get $wt) (i32.sub (local.get $cap) (local.get $cur_wt))
-            )
-            (call $set_dirty (global.get $DIRTY_LOG))
-            (return (i32.const 0))
-          )
-        )
+        (local.set $addr (call $item_addr (local.get $found)))
+        (i32.store8  (i32.add (local.get $addr) (global.get $ITEM_OFF_LOC))   (local.get $id))
+        (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_X))     (i32.load (global.get $HDR_PLAYER_ID)))
+        (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_Y))
+          (select (i32.load (global.get $HDR_EQ_BACKPACK_ITEM)) (i32.const 0) (i32.eq (local.get $id) (global.get $ILOC_IN_CONTAINER))))
+        (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_OWNER)) (i32.const 0))
       )
     )
 
@@ -1159,18 +1224,42 @@
                 (local.set $wt     (i32.mul (call $idef_weight (local.get $def_id)) (local.get $qty)))
                 (local.set $dest_loc (i32.const 0))
                 (local.set $dest_y (i32.const 0))
-                (if (i32.le_s (i32.add (local.get $cur_wt) (local.get $wt)) (local.get $cap))
+                ;; Priority 1: If already stacked in equipped Backpack & Backpack has room -> merge into Backpack!
+                (if (i32.and (i32.gt_s (local.get $bp_id) (i32.const 0))
+                             (i32.le_s (i32.add (local.get $pack_wt) (local.get $wt)) (local.get $pack_cap)))
                   (then
-                    (local.set $dest_loc (global.get $ILOC_INVENTORY))
-                    (local.set $cur_wt (i32.add (local.get $cur_wt) (local.get $wt)))
-                  )
-                  (else
-                    (if (i32.and (i32.gt_s (local.get $bp_id) (i32.const 0))
-                                 (i32.le_s (i32.add (local.get $pack_wt) (local.get $wt)) (local.get $pack_cap)))
+                    (if (i32.gt_s
+                          (call $item_find_merge_slot
+                            (local.get $def_id) (global.get $ILOC_IN_CONTAINER)
+                            (i32.load (global.get $HDR_PLAYER_ID)) (local.get $bp_id) (i32.const 0)
+                            (local.get $qty) (call $item_dur (local.get $id))
+                          )
+                          (i32.const 0))
                       (then
                         (local.set $dest_loc (global.get $ILOC_IN_CONTAINER))
                         (local.set $dest_y (local.get $bp_id))
                         (local.set $pack_wt (i32.add (local.get $pack_wt) (local.get $wt)))
+                      )
+                    )
+                  )
+                )
+                ;; Priority 2: Pockets if room, else Priority 3: overflow into Backpack!
+                (if (i32.eqz (local.get $dest_loc))
+                  (then
+                    (if (i32.le_s (i32.add (local.get $cur_wt) (local.get $wt)) (local.get $cap))
+                      (then
+                        (local.set $dest_loc (global.get $ILOC_INVENTORY))
+                        (local.set $cur_wt (i32.add (local.get $cur_wt) (local.get $wt)))
+                      )
+                      (else
+                        (if (i32.and (i32.gt_s (local.get $bp_id) (i32.const 0))
+                                     (i32.le_s (i32.add (local.get $pack_wt) (local.get $wt)) (local.get $pack_cap)))
+                          (then
+                            (local.set $dest_loc (global.get $ILOC_IN_CONTAINER))
+                            (local.set $dest_y (local.get $bp_id))
+                            (local.set $pack_wt (i32.add (local.get $pack_wt) (local.get $wt)))
+                          )
+                        )
                       )
                     )
                   )
@@ -1736,16 +1825,19 @@
       (then (return (i32.const 0)))
     )
 
+    ;; Preserve the Water Vessel's exact container (Pockets or Backpack!) when filling with Dirty Pond Water
+    (local.set $id (call $item_loc (local.get $vessel_id)))
+    (local.set $px (call $item_y (local.get $vessel_id)))
     (local.set $qty (call $item_qty (local.get $vessel_id)))
     (if (i32.le_s (local.get $qty) (i32.const 1))
       (then (call $item_free (local.get $vessel_id)))
       (else (i32.store16 (i32.add (call $item_addr (local.get $vessel_id)) (global.get $ITEM_OFF_QTY)) (i32.sub (local.get $qty) (i32.const 1))))
     )
-    (drop (call $item_spawn (i32.const 20) (global.get $ILOC_INVENTORY) (i32.load (global.get $HDR_PLAYER_ID)) (i32.const 0) (i32.const 1) (i32.const 0)))
+    (drop (call $item_spawn (i32.const 20) (local.get $id) (i32.load (global.get $HDR_PLAYER_ID)) (local.get $px) (i32.const 1) (i32.const 0)))
     (call $items_recalc_stats)
     (call $push_event
       (global.get $EVT_WATER_COLLECTED) (i32.load (global.get $HDR_PLAYER_ID))
-      (local.get $tx) (local.get $ty) (local.get $px) (local.get $py)
+      (local.get $tx) (local.get $ty) (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
       (i32.const 20) (i32.const 0)
     )
     (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 12))
@@ -1805,7 +1897,7 @@
     (if (i32.eqz (local.get $found_mat)) (then (return (i32.const 0))))
     (if (i32.eqz (call $ensure_player_ap (i32.const 60) (i32.const 0))) (then (return (i32.const 0))))
 
-    (call $consume_tagged_materials (local.get $mat_tag) (i32.const 1) (i32.const 0))
+    (call $consume_tagged_materials (local.get $mat_tag) (i32.const 1) (i32.const 0) (i32.const 0))
     (local.set $new_dur (call $min_i32 (local.get $max_d) (i32.add (local.get $dur) (call $max_i32 (i32.const 10) (i32.shr_s (local.get $max_d) (i32.const 1))))))
     (i32.store16 (i32.add (call $item_addr (local.get $id)) (global.get $ITEM_OFF_DUR)) (local.get $new_dur))
     (call $items_recalc_stats)
@@ -1877,27 +1969,30 @@
     )
     (call $world_clear_tree (local.get $tx) (local.get $ty))
 
-    ;; Fit as many branches as carry weight permits into pockets; drop any remainder onto the felled tile
-    (local.set $unit_wt (call $max_i32 (i32.const 1) (call $idef_weight (i32.const 4))))
-    (local.set $cur_wt  (i32.load (global.get $HDR_CARRY_WEIGHT)))
-    (local.set $cap     (i32.load (global.get $HDR_CARRY_CAPACITY)))
-    (local.set $fit_qty
-      (call $clamp_i32
-        (i32.div_s (call $max_i32 (i32.const 0) (i32.sub (local.get $cap) (local.get $cur_wt))) (local.get $unit_wt))
-        (i32.const 0)
-        (local.get $qty)
-      )
-    )
-    (local.set $drop_qty (i32.sub (local.get $qty) (local.get $fit_qty)))
-
-    (if (i32.gt_s (local.get $fit_qty) (i32.const 0))
-      (then
-        (drop (call $item_spawn (i32.const 4) (global.get $ILOC_INVENTORY) (i32.load (global.get $HDR_PLAYER_ID)) (i32.const 0) (local.get $fit_qty) (i32.const 0)))
-      )
-    )
-    (if (i32.gt_s (local.get $drop_qty) (i32.const 0))
-      (then
-        (drop (call $item_spawn (i32.const 4) (global.get $ILOC_GROUND) (local.get $tx) (local.get $ty) (local.get $drop_qty) (i32.const 0)))
+    ;; Route felled wood unit-by-unit using smart Backpack-first stacking -> Pockets -> Backpack overflow -> ground!
+    (local.set $fit_qty (i32.const 0))
+    (local.set $drop_qty (i32.const 0))
+    (local.set $cur_wt (i32.const 0))
+    (block $chop_add_done
+      (loop $chop_add_lp
+        (br_if $chop_add_done (i32.ge_s (local.get $cur_wt) (local.get $qty)))
+        (local.set $cap (call $player_choose_dest_loc (i32.const 4) (i32.const 1) (i32.const 0)))
+        (if (i32.gt_s (local.get $cap) (i32.const 0))
+          (then
+            (drop (call $item_spawn (i32.const 4) (local.get $cap)
+              (i32.load (global.get $HDR_PLAYER_ID))
+              (select (i32.load (global.get $HDR_EQ_BACKPACK_ITEM)) (i32.const 0) (i32.eq (local.get $cap) (global.get $ILOC_IN_CONTAINER)))
+              (i32.const 1) (i32.const 0)))
+            (call $items_recalc_stats)
+            (local.set $fit_qty (i32.add (local.get $fit_qty) (i32.const 1)))
+          )
+          (else
+            (drop (call $item_spawn (i32.const 4) (global.get $ILOC_GROUND) (local.get $tx) (local.get $ty) (i32.const 1) (i32.const 0)))
+            (local.set $drop_qty (i32.add (local.get $drop_qty) (i32.const 1)))
+          )
+        )
+        (local.set $cur_wt (i32.add (local.get $cur_wt) (i32.const 1)))
+        (br $chop_add_lp)
       )
     )
 
@@ -1973,7 +2068,7 @@
           (then (return (i32.const 0)))
         )
         (if (i32.gt_s (local.get $cnt1) (i32.const 0))
-          (then (call $consume_tagged_materials (local.get $req1) (local.get $cnt1) (local.get $req2)))
+          (then (call $consume_tagged_materials (local.get $req1) (local.get $cnt1) (local.get $req2) (i32.const 0)))
         )
         (call $items_recalc_stats)
         (call $push_event
@@ -1989,14 +2084,24 @@
       )
     )
 
+    ;; Consume ingredients from Pockets & Backpack (spoilage-first, never self-consuming output def!)
     (if (i32.gt_s (local.get $cnt1) (i32.const 0))
-      (then (call $consume_tagged_materials (local.get $req1) (local.get $cnt1) (local.get $req2)))
+      (then (call $consume_tagged_materials (local.get $req1) (local.get $cnt1) (local.get $req2) (local.get $out_def)))
     )
     (if (i32.gt_s (local.get $cnt2) (i32.const 0))
-      (then (call $consume_tagged_materials (local.get $req2) (local.get $cnt2) (i32.const 0)))
+      (then (call $consume_tagged_materials (local.get $req2) (local.get $cnt2) (i32.const 0) (local.get $out_def)))
     )
+    (call $items_recalc_stats)
 
-    (drop (call $item_spawn (local.get $out_def) (global.get $ILOC_INVENTORY) (i32.load (global.get $HDR_PLAYER_ID)) (i32.const 0) (i32.const 1) (i32.const 0)))
+    ;; Route crafted output into Backpack if already stacked there (or Pockets full), else Pockets!
+    (local.set $placed (call $player_choose_dest_loc (local.get $out_def) (i32.const 1) (call $idef_max_dur (local.get $out_def))))
+    (if (i32.eqz (local.get $placed))
+      (then (local.set $placed (global.get $ILOC_INVENTORY)))
+    )
+    (drop (call $item_spawn (local.get $out_def) (local.get $placed)
+      (i32.load (global.get $HDR_PLAYER_ID))
+      (select (i32.load (global.get $HDR_EQ_BACKPACK_ITEM)) (i32.const 0) (i32.eq (local.get $placed) (global.get $ILOC_IN_CONTAINER)))
+      (i32.const 1) (i32.const 0)))
     (call $items_recalc_stats)
 
     (call $push_event

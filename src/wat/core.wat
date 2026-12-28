@@ -570,10 +570,7 @@
         (call $recompute_hover_info)
         (call $pack_world_scene)
         (call $set_dirty
-          (i32.or
-            (global.get $DIRTY_RENDER)
-            (i32.or (global.get $DIRTY_HEADER) (global.get $DIRTY_PATH))
-          )
+          (i32.or (global.get $DIRTY_RENDER) (global.get $DIRTY_PATH))
         )
       )
     )
