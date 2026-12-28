@@ -11,3 +11,6 @@ node_modules/
 Thumbs.db
 .vscode/
 .idea/
+
+# ...but the published static site needs its wasm
+!docs/build/
