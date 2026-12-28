@@ -5,55 +5,60 @@ import { DrawerUI } from "./ui.js";
 import { saveToIndexedDB, loadFromIndexedDB } from "./save_manager.js";
 
 const dom = {
-  canvas:          document.getElementById("gl-canvas"),
-  hitVignette:     document.getElementById("hit-vignette"),
-  fxLayer:         document.getElementById("fx-layer"),
-  sectorBadge:     document.getElementById("stat-sector"),
-  bleedBadge:      document.getElementById("bleed-badge"),
-  hpText:          document.getElementById("stat-hp"),
-  hpFill:          document.getElementById("hp-bar-fill"),
-  hungerText:      document.getElementById("stat-hunger"),
-  hungerFill:      document.getElementById("hunger-bar-fill"),
-  thirstText:      document.getElementById("stat-thirst"),
-  thirstFill:      document.getElementById("thirst-bar-fill"),
-  turn:            document.getElementById("stat-turn"),
-  apText:          document.getElementById("stat-ap"),
-  apFill:          document.getElementById("ap-bar-fill"),
-  apPreview:       document.getElementById("ap-bar-preview"),
-  carryText:       document.getElementById("stat-carry"),
-  kills:           document.getElementById("stat-kills"),
-  path:            document.getElementById("stat-path"),
-  cursorBadge:     document.getElementById("cursor-badge"),
-  itemTooltip:     document.getElementById("item-tooltip"),
-  gameoverBanner:  document.getElementById("gameover-banner"),
-  gameoverSummary: document.getElementById("gameover-summary"),
-  logList:         document.getElementById("log-list"),
-  invPanel:        document.getElementById("inventory-panel"),
-  invBody:         document.getElementById("inventory-body"),
-  btnInvClose:     document.getElementById("btn-inv-close"),
-  craftPanel:      document.getElementById("crafting-panel"),
-  craftBody:       document.getElementById("crafting-body"),
-  btnCraftClose:   document.getElementById("btn-craft-close"),
-  skillsPanel:     document.getElementById("skills-panel"),
-  skillsTitle:     document.getElementById("skills-title"),
-  skillsBody:      document.getElementById("skills-body"),
-  btnSkillsClose:  document.getElementById("btn-skills-close"),
-  proximityPanel:  document.getElementById("proximity-panel"),
-  proximityTitle:  document.getElementById("proximity-title"),
-  proximityBody:   document.getElementById("proximity-body"),
-  btnTakeAll:      document.getElementById("btn-take-all"),
-  btnWater:        document.getElementById("btn-water"),
-  btnPickup:       document.getElementById("btn-pickup"),
-  btnInv:          document.getElementById("btn-inv"),
-  btnCraft:        document.getElementById("btn-craft"),
-  btnSkills:       document.getElementById("btn-skills"),
-  btnShoot:        document.getElementById("btn-shoot"),
-  btnEndTurn:      document.getElementById("btn-end-turn"),
-  btnSave:         document.getElementById("btn-save"),
-  btnLoad:         document.getElementById("btn-load"),
-  btnRestart:      document.getElementById("btn-restart"),
-  btnGoLoad:       document.getElementById("btn-gameover-load"),
-  btnGoRestart:    document.getElementById("btn-gameover-restart"),
+  canvas:             document.getElementById("gl-canvas"),
+  hitVignette:        document.getElementById("hit-vignette"),
+  fxLayer:            document.getElementById("fx-layer"),
+  sectorBadge:        document.getElementById("stat-sector"),
+  timeBadge:          document.getElementById("stat-time"),
+  hpText:             document.getElementById("stat-hp"),
+  hpFill:             document.getElementById("hp-bar-fill"),
+  hungerText:         document.getElementById("stat-hunger"),
+  hungerFill:         document.getElementById("hunger-bar-fill"),
+  thirstText:         document.getElementById("stat-thirst"),
+  thirstFill:         document.getElementById("thirst-bar-fill"),
+  turn:               document.getElementById("stat-turn"),
+  apText:             document.getElementById("stat-ap"),
+  apFill:             document.getElementById("ap-bar-fill"),
+  apPreview:          document.getElementById("ap-bar-preview"),
+  carryText:          document.getElementById("stat-carry"),
+  packWrap:           document.getElementById("stat-pack-wrap"),
+  packText:           document.getElementById("stat-pack"),
+  kills:              document.getElementById("stat-kills"),
+  statusBar:          document.getElementById("status-bar"),
+  hoverInspectorBody: document.getElementById("hover-inspector-body"),
+  contextBackdrop:    document.getElementById("context-modal-backdrop"),
+  contextTitle:       document.getElementById("context-modal-title"),
+  contextBody:        document.getElementById("context-modal-body"),
+  btnContextClose:    document.getElementById("btn-context-close"),
+  gameoverBanner:     document.getElementById("gameover-banner"),
+  gameoverSummary:    document.getElementById("gameover-summary"),
+  logList:            document.getElementById("log-list"),
+  invPanel:           document.getElementById("inventory-panel"),
+  invBody:            document.getElementById("inventory-body"),
+  btnInvClose:        document.getElementById("btn-inv-close"),
+  craftPanel:         document.getElementById("crafting-panel"),
+  craftBody:          document.getElementById("crafting-body"),
+  btnCraftClose:      document.getElementById("btn-craft-close"),
+  skillsPanel:        document.getElementById("skills-panel"),
+  skillsTitle:        document.getElementById("skills-title"),
+  skillsBody:         document.getElementById("skills-body"),
+  btnSkillsClose:     document.getElementById("btn-skills-close"),
+  proximityPanel:     document.getElementById("proximity-panel"),
+  proximityTitle:     document.getElementById("proximity-title"),
+  proximityBody:      document.getElementById("proximity-body"),
+  btnTakeAll:         document.getElementById("btn-take-all"),
+  btnWater:           document.getElementById("btn-water"),
+  btnPickup:          document.getElementById("btn-pickup"),
+  btnInv:             document.getElementById("btn-inv"),
+  btnCraft:           document.getElementById("btn-craft"),
+  btnSkills:          document.getElementById("btn-skills"),
+  btnShoot:           document.getElementById("btn-shoot"),
+  btnEndTurn:         document.getElementById("btn-end-turn"),
+  btnSave:            document.getElementById("btn-save"),
+  btnLoad:            document.getElementById("btn-load"),
+  btnRestart:         document.getElementById("btn-restart"),
+  btnGoLoad:          document.getElementById("btn-gameover-load"),
+  btnGoRestart:       document.getElementById("btn-gameover-restart"),
 };
 
 const KIND_NAMES = {
@@ -349,6 +354,63 @@ async function boot() {
     renderer.uploadAerialLines(aerialSegs);
   }
 
+  function getTimePhaseInfo(dn) {
+    const tod = dn.timeOfDay;
+    if (tod < 400)  return { label: `Dawn · Day ${dn.day}`, cls: "dusk",  dayR: 1.08, dayG: 0.88, dayB: 0.72, dayA: 0.50 + (tod / 400) * 0.50 };
+    if (tod < 1400) return { label: `Morning · Day ${dn.day}`, cls: "",   dayR: 1.02, dayG: 1.00, dayB: 0.96, dayA: 1.00 };
+    if (tod < 2400) return { label: `Afternoon · Day ${dn.day}`, cls: "", dayR: 1.00, dayG: 0.98, dayB: 0.94, dayA: 0.98 };
+    if (tod < 2800) {
+      const f = (tod - 2400) / 400;
+      return {
+        label: `Dusk · Day ${dn.day}`, cls: "dusk",
+        dayR: 1.08 - f * 0.36, dayG: 0.80 - f * 0.14, dayB: 0.64 + f * 0.44,
+        dayA: 0.95 - f * 0.58,
+      };
+    }
+    return { label: `Night ${dn.day}`, cls: "night", dayR: 0.62, dayG: 0.72, dayB: 1.08, dayA: 0.38 };
+  }
+
+  function findNearestCampfire(px, py) {
+    let bestD = 999;
+    let fx = 0, fy = 0, found = false;
+    const minX = Math.max(0, px - 12);
+    const maxX = Math.min(LAYOUT.WORLD_W - 1, px + 12);
+    const minY = Math.max(0, py - 12);
+    const maxY = Math.min(LAYOUT.WORLD_H - 1, py + 12);
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        if (bridge.exports.world_tile_wall(x, y) === LAYOUT.WALL_CAMPFIRE) {
+          const d = Math.hypot(x - px, y - py);
+          if (d < bestD) { bestD = d; fx = x; fy = y; found = true; }
+        }
+      }
+    }
+    return { found, x: fx, y: fy };
+  }
+
+  function renderIdleInspector() {
+    const dn = bridge.readDayNight();
+    const phase = getTimePhaseInfo(dn);
+    const sx = bridge.readHdr(LAYOUT.HDR_SECTOR_X);
+    const sy = bridge.readHdr(LAYOUT.HDR_SECTOR_Y);
+    const visRad = (dn.torchLit || dn.nearFire)
+      ? LAYOUT.PLAYER_VISION_RADIUS
+      : Math.round(LAYOUT.PLAYER_NIGHT_VISION + Math.max(0, dn.lightLevel - 32) / 68 * (LAYOUT.PLAYER_VISION_RADIUS - LAYOUT.PLAYER_NIGHT_VISION));
+    const ticksToNight = dn.timeOfDay < 2400 ? `${2400 - dn.timeOfDay}t to Dusk` : (dn.timeOfDay < 2800 ? "Sun setting..." : `${4000 - dn.timeOfDay}t to Dawn`);
+    drawerUI.setHoverInspectorHtml(`
+      <div class="hi-title">${phase.label} <span class="muted">· Sector (${sx}, ${sy})</span></div>
+      <div class="stat-pills">
+        <span class="stat-pill">Light ${dn.lightLevel}%</span>
+        <span class="stat-pill">Vision ${visRad} tiles</span>
+        <span class="stat-pill">${ticksToNight}</span>
+      </div>
+      <div class="hi-desc">Hover over any map tile, creature, fallen corpse, item slot, or status icon to inspect it here.</div>
+      <div class="hi-hint">Tip: Craft a Lit Torch (B) before nightfall to keep full 11-tile vision!</div>
+    `);
+  }
+
+  drawerUI.onHoverReset = () => syncHoverAndOverlay();
+
   function syncHoverAndOverlay() {
     lastPreview = bridge.readPreviewPath();
     const ap = bridge.readHdr(LAYOUT.HDR_PLAYER_AP);
@@ -358,6 +420,7 @@ async function boot() {
     const hx = bridge.readHdr(LAYOUT.HDR_HOVER_X);
     const hy = bridge.readHdr(LAYOUT.HDR_HOVER_Y);
     const hoverEntId = bridge.readHdr(LAYOUT.HDR_HOVER_ENTITY);
+    const hoverCorpseId = bridge.readHdr(LAYOUT.HDR_HOVER_CORPSE);
     const hasLos = bridge.readHdr(LAYOUT.HDR_HOVER_LOS) !== 0;
     const hitChance = bridge.readHdr(LAYOUT.HDR_HOVER_HIT_CHANCE);
     const terrainId = bridge.readHdr(LAYOUT.HDR_HOVER_TERRAIN);
@@ -367,69 +430,62 @@ async function boot() {
 
     buildOverlayLines();
 
-    if (!inBounds) {
-      dom.path.textContent = "—";
-      dom.path.className = "";
+    if (drawerUI.uiHoverActive) return;
+
+    if (!inBounds || !mouseOnCanvas) {
       dom.apPreview.style.width = "0%";
-      dom.cursorBadge.classList.add("hidden");
+      renderIdleInspector();
       return;
     }
 
     const dist = Math.max(Math.abs(hx - px), Math.abs(hy - py));
     const { meleeAp, rangedAp, rangedRange } = getActiveCombatAp();
 
+    // 1. Hovering a live visible creature/raider (or Shoot Mode)
     if (hoverEntId > 1 || shootMode) {
       const ent = hoverEntId > 1 ? bridge.readEntity(hoverEntId) : null;
-      const baseName = ent ? (KIND_NAMES[ent.kind] || "Creature") : "Tile";
+      const baseName = ent ? (KIND_NAMES[ent.kind] || "Creature") : "Target Tile";
       const wepDef = ent && ent.weaponDef > 0 ? itemMap.get(ent.weaponDef) : null;
-      const wepTag = wepDef ? ` [${wepDef.name}]` : "";
-      const instTag = ent && ent.faction === LAYOUT.FACTION_WILDLIFE
-        ? ` · ${ent.kind === LAYOUT.KIND_BISON ? "Defensive" : "Peaceful"} (${AI_STATE_NAMES[ent.aiState] || "Grazing"})`
-        : (ent && ent.faction === LAYOUT.FACTION_PREDATOR ? ` · Predator (${AI_STATE_NAMES[ent.aiState] || "Prowling"})` : "");
-      const name = `${baseName}${wepTag}`;
-      const hpTag = ent ? ` (${ent.hp}/${ent.maxHp} HP${instTag})` : "";
+      const facLabel = !ent ? "Aiming"
+        : ent.faction === LAYOUT.FACTION_HOSTILE ? "Hostile Raider"
+        : ent.faction === LAYOUT.FACTION_PREDATOR ? "Wild Predator"
+        : (ent.kind === LAYOUT.KIND_BISON ? "Defensive Wildlife" : "Peaceful Wildlife");
+      const instLabel = ent ? (AI_STATE_NAMES[ent.aiState] || "Active") : "";
 
+      let actionHint = "";
       if (!shootMode && ent && dist <= 1) {
         const spend = Math.min(ap, meleeAp);
         dom.apPreview.style.left = `${((ap - spend) / Math.max(1, maxAp)) * 100}%`;
         dom.apPreview.style.width = `${(spend / Math.max(1, maxAp)) * 100}%`;
-        dom.path.textContent = `Melee ${name}${hpTag} · ${hitChance}%`;
-        dom.path.className = "blocked";
-        if (mouseOnCanvas) {
-          dom.cursorBadge.textContent = `Melee ${name}${hpTag} · ${hitChance}% hit (${meleeAp} AP)`;
-          dom.cursorBadge.className = "cursor-badge combat";
-        }
-        return;
-      }
-
-      if (hasLos && dist > 0 && dist <= rangedRange) {
+        actionHint = `Click to Melee Strike · ${hitChance}% hit (${meleeAp} AP)`;
+      } else if (hasLos && dist > 0 && dist <= rangedRange) {
         const spend = Math.min(ap, rangedAp);
         dom.apPreview.style.left = `${((ap - spend) / Math.max(1, maxAp)) * 100}%`;
         dom.apPreview.style.width = `${(spend / Math.max(1, maxAp)) * 100}%`;
-        dom.path.textContent = `Shoot ${name}${hpTag} · ${hitChance}%`;
-        dom.path.className = "blocked";
-        if (mouseOnCanvas) {
-          dom.cursorBadge.textContent = `Shoot ${name}${hpTag} · ${hitChance}% hit (${rangedAp} AP)`;
-          dom.cursorBadge.className = "cursor-badge combat";
-        }
+        actionHint = `Click to Shoot · ${hitChance}% hit (${rangedAp} AP)`;
       } else {
         dom.apPreview.style.width = "0%";
-        const reason = dist > rangedRange ? "Out of range" : (dist === 0 ? "Self" : "No LOS");
-        dom.path.textContent = `${name} · ${reason}`;
-        dom.path.className = "blocked";
-        if (mouseOnCanvas) {
-          dom.cursorBadge.textContent = `${name}${hpTag} · ${reason}`;
-          dom.cursorBadge.className = "cursor-badge blocked";
-        }
+        const reason = dist > rangedRange ? "Out of ranged reach" : (dist === 0 ? "Self" : "Line of sight blocked");
+        actionHint = reason;
       }
+
+      drawerUI.setHoverInspectorHtml(`
+        <div class="hi-title">${baseName}${wepDef ? ` <span class="muted">[${wepDef.name}]</span>` : ""}</div>
+        <div class="stat-pills">
+          ${ent ? `<span class="stat-pill dmg">HP ${ent.hp}/${ent.maxHp}</span>` : ""}
+          <span class="stat-pill">${facLabel}</span>
+          ${instLabel ? `<span class="stat-pill">${instLabel}</span>` : ""}
+          ${hasLos && dist > 0 ? `<span class="stat-pill food">${hitChance}% Hit</span>` : ""}
+        </div>
+        <div class="hi-hint">${actionHint}</div>
+      `);
       return;
     }
 
     const terrainLabel = terrainId >= 0 ? (TERRAIN_NAMES[terrainId] || "") : "";
     const elevId = bridge.readHdr(LAYOUT.HDR_HOVER_ELEV);
     const elevNames = ["Valley", "Plains", "Hill", "Ridge"];
-    const elevTag = elevId >= 0 && elevId <= 3 && elevId !== 1 ? ` · ${elevNames[elevId]}` : "";
-    const terrainSuffix = terrainLabel && tileCost > 0 ? ` · ${terrainLabel}${elevTag} (${tileCost} AP)` : (terrainLabel ? ` · ${terrainLabel}${elevTag}` : "");
+    const elevLabel = elevId >= 0 && elevId <= 3 ? elevNames[elevId] : "Plains";
 
     if (lastPreview.reachable && lastPreview.len > 0 && maxAp > 0) {
       const spend = Math.min(ap, lastPreview.totalCost);
@@ -439,78 +495,84 @@ async function boot() {
       dom.apPreview.style.width = "0%";
     }
 
+    // 2. Hovering a Fallen Corpse / Carcass -> show WHO died & WHO killed them!
+    if (hoverCorpseId > 1) {
+      const corpse = bridge.readCorpses().find((c) => c.id === hoverCorpseId);
+      if (corpse) {
+        const who = KIND_NAMES[corpse.kind] || "Creature";
+        const killerName = corpse.killedBy !== 255 ? (KIND_NAMES[corpse.killedBy] || "Unknown") : null;
+        const corpseLoot = bridge.readAllItems().filter((it) => it.loc === LAYOUT.ILOC_CORPSE && it.owner === corpse.id);
+        const lootNote = corpseLoot.length > 0 ? `${corpseLoot.length} unlooted item${corpseLoot.length === 1 ? "" : "s"}` : "Looted clean";
+        drawerUI.setHoverInspectorHtml(`
+          <div class="hi-title">Fallen ${who}</div>
+          <div class="stat-pills">
+            ${killerName ? `<span class="stat-pill dmg">Slain by ${killerName}</span>` : `<span class="stat-pill">Slain in the wild</span>`}
+            <span class="stat-pill ${corpseLoot.length > 0 ? "food" : ""}">${lootNote}</span>
+          </div>
+          <div class="hi-desc">Lying in a pool of blood on ${terrainLabel || "ground"} (${elevLabel}).</div>
+          <div class="hi-hint">${dist <= 1 ? "Look at Nearby Loot to scavenge the body!" : "Walk adjacent to inspect & loot this body."}</div>
+        `);
+        return;
+      }
+    }
+
+    // 3. Blocked / Interactive Terrain (Pine Tree, Lit Campfire, Pond Water, Walls)
     if (!lastPreview.reachable) {
       if (wallId === LAYOUT.WALL_TREE) {
         const chopAp = (bridge.readHdr(LAYOUT.HDR_PERK_MASK) & LAYOUT.PERK_LUMBERJACK) ? 60 : LAYOUT.COST_CHOP_AP;
-        const msg = dist <= 1
-          ? `Pine Tree · Click to chop (${chopAp} AP · +Wood)`
-          : `Pine Tree · Walk adjacent to chop for Wood`;
-        dom.path.textContent = msg;
-        dom.path.className = "ok";
-        if (mouseOnCanvas) {
-          dom.cursorBadge.textContent = msg;
-          dom.cursorBadge.className = "cursor-badge ok";
-        }
+        drawerUI.setHoverInspectorHtml(`
+          <div class="hi-title">Pine Tree <span class="muted">(${elevLabel})</span></div>
+          <div class="stat-pills"><span class="stat-pill med">Yields Wooden Branch</span><span class="stat-pill">${chopAp} AP</span></div>
+          <div class="hi-desc">Dense timber source for Campfires, Torches, Spears, and Rifles.</div>
+          <div class="hi-hint">${dist <= 1 ? "Click tree to chop down!" : "Walk adjacent to chop for Wood."}</div>
+        `);
         return;
       }
       if (wallId === LAYOUT.WALL_CAMPFIRE) {
-        const msg = "Lit Campfire · Stand nearby to Purify Water & Roast Meat";
-        dom.path.textContent = msg;
-        dom.path.className = "multi";
-        if (mouseOnCanvas) {
-          dom.cursorBadge.textContent = msg;
-          dom.cursorBadge.className = "cursor-badge multi";
-        }
+        drawerUI.setHoverInspectorHtml(`
+          <div class="hi-title">Lit Campfire <span class="muted">(${elevLabel})</span></div>
+          <div class="stat-pills"><span class="stat-pill food">🔥 Warmth &amp; Night Light</span><span class="stat-pill med">Purify &amp; Cook</span></div>
+          <div class="hi-desc">Illuminates surrounding darkness and unlocks Purify Water &amp; Roasted Meat in Crafting (B).</div>
+          <div class="hi-hint">Stand within 2 tiles and press B to boil water or roast meat!</div>
+        `);
         return;
       }
       if (terrainId === LAYOUT.TERRAIN_WATER) {
-        const msg = dist <= 1
-          ? "Pond Water · Click with empty Water Vessel to fill (50 AP)"
-          : "Pond Water · Walk adjacent with a Water Vessel to collect";
-        dom.path.textContent = msg;
-        dom.path.className = "ok";
-        if (mouseOnCanvas) {
-          dom.cursorBadge.textContent = msg;
-          dom.cursorBadge.className = "cursor-badge ok";
-        }
+        drawerUI.setHoverInspectorHtml(`
+          <div class="hi-title">Valley Pond Water</div>
+          <div class="stat-pills"><span class="stat-pill water">Collectible (50 AP)</span><span class="stat-pill warn">Needs Boiling</span></div>
+          <div class="hi-desc">Freshwater pond. Requires an empty Water Vessel (Craft via B) to scoop Dirty Pond Water.</div>
+          <div class="hi-hint">${dist <= 1 ? "Click water tile (or 'Fill Water') with a Water Vessel!" : "Walk adjacent with an empty Water Vessel."}</div>
+        `);
         return;
       }
-      dom.path.textContent = terrainLabel ? `Blocked (${terrainLabel}${elevTag})` : "Unseen";
-      dom.path.className = "blocked";
-      if (mouseOnCanvas) {
-        dom.cursorBadge.textContent = terrainLabel ? `Blocked · ${terrainLabel}` : "Blocked";
-        dom.cursorBadge.className = "cursor-badge blocked";
-      }
+      drawerUI.setHoverInspectorHtml(`
+        <div class="hi-title">${terrainLabel ? `${terrainLabel} (${elevLabel})` : "Unexplored Fog"}</div>
+        <div class="stat-pills"><span class="stat-pill warn">${terrainLabel ? "Blocked / Impassable" : "Unseen"}</span></div>
+        <div class="hi-desc">${terrainLabel ? "Solid obstacle blocking movement." : "Move closer to reveal this area."}</div>
+      `);
       return;
     }
 
+    // 4. Walkable Map Tile & Path Preview
     if (lastPreview.len === 0) {
-      dom.path.textContent = terrainLabel || "Standing";
-      dom.path.className = "ok";
-      dom.cursorBadge.classList.add("hidden");
+      renderIdleInspector();
       return;
     }
 
     const isBorder = hx === 0 || hx === LAYOUT.WORLD_W - 1 || hy === 0 || hy === LAYOUT.WORLD_H - 1;
-    const borderTag = isBorder ? " → Next Sector" : "";
     const { turns, stepsThisTurn } = simulatePathTurns(lastPreview.steps, ap, maxAp);
     const turnWord = turns === 1 ? "1 turn" : `${turns} turns`;
-
-    if (turns === 1) {
-      dom.path.textContent = `${turnWord} · ${lastPreview.totalCost} AP${borderTag}`;
-      dom.path.className = "ok";
-      if (mouseOnCanvas) {
-        dom.cursorBadge.textContent = `${turnWord} · ${lastPreview.totalCost} AP${terrainSuffix}${borderTag}`;
-        dom.cursorBadge.className = "cursor-badge ok";
-      }
-    } else {
-      dom.path.textContent = `${turnWord} · ${lastPreview.totalCost} AP${borderTag}`;
-      dom.path.className = "multi";
-      if (mouseOnCanvas) {
-        dom.cursorBadge.textContent = `${turnWord} · ${lastPreview.totalCost} AP (${stepsThisTurn}/${lastPreview.len} now)${terrainSuffix}${borderTag}`;
-        dom.cursorBadge.className = "cursor-badge multi";
-      }
-    }
+    drawerUI.setHoverInspectorHtml(`
+      <div class="hi-title">${terrainLabel} <span class="muted">· ${elevLabel} (${hx}, ${hy})</span></div>
+      <div class="stat-pills">
+        <span class="stat-pill ${turns === 1 ? "med" : "food"}">${turnWord} · ${lastPreview.totalCost} AP</span>
+        <span class="stat-pill">Tile: ${tileCost} AP</span>
+        ${isBorder ? `<span class="stat-pill food">→ Next Sector</span>` : ""}
+      </div>
+      <div class="hi-desc">${turns > 1 ? `Moves ${stepsThisTurn} of ${lastPreview.len} steps this turn, then auto-continues.` : `Reachable this turn (${lastPreview.len} step${lastPreview.len === 1 ? "" : "s"}).`}</div>
+      <div class="hi-hint">Click to move here${isBorder ? " & travel to next Sector" : ""}</div>
+    `);
   }
 
   function handleEvents() {
@@ -732,14 +794,16 @@ async function boot() {
       const maxHp = bridge.readHdr(LAYOUT.HDR_PLAYER_MAX_HP);
       const hunger = bridge.readHdr(LAYOUT.HDR_PLAYER_HUNGER);
       const thirst = bridge.readHdr(LAYOUT.HDR_PLAYER_THIRST);
-      const bleed = bridge.readHdr(LAYOUT.HDR_PLAYER_BLEED);
       const ap = bridge.readHdr(LAYOUT.HDR_PLAYER_AP);
       const maxAp = bridge.readHdr(LAYOUT.HDR_PLAYER_MAX_AP);
       const sx = bridge.readHdr(LAYOUT.HDR_SECTOR_X);
       const sy = bridge.readHdr(LAYOUT.HDR_SECTOR_Y);
+      const dn = bridge.readDayNight();
+      const phase = getTimePhaseInfo(dn);
 
       dom.sectorBadge.textContent = `Sector ${sx}, ${sy}`;
-      dom.bleedBadge.classList.toggle("hidden", bleed <= 0);
+      dom.timeBadge.textContent = phase.label;
+      dom.timeBadge.className = `time-badge ${phase.cls}`;
       dom.hpText.textContent = `${hp}/${maxHp}`;
       dom.hpFill.style.width = `${Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100))}%`;
       dom.hungerText.textContent = `${Math.round(hunger / 10)}%`;
@@ -750,6 +814,7 @@ async function boot() {
       dom.apText.textContent = `${ap}/${maxAp}`;
       dom.apFill.style.width = `${Math.max(0, Math.min(100, (ap / Math.max(1, maxAp)) * 100))}%`;
       dom.kills.textContent = String(bridge.readHdr(LAYOUT.HDR_KILLS));
+      drawerUI.renderStatusBar(bridge);
     }
 
     if (dirty & (LAYOUT.DIRTY_INVENTORY | LAYOUT.DIRTY_SKILLS | LAYOUT.DIRTY_HEADER)) {
@@ -823,7 +888,7 @@ async function boot() {
   dom.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   dom.canvas.addEventListener("mouseleave", () => {
     mouseOnCanvas = false;
-    dom.cursorBadge.classList.add("hidden");
+    syncHoverAndOverlay();
   });
 
   dom.canvas.addEventListener("mousedown", (e) => {
@@ -856,9 +921,6 @@ async function boot() {
   window.addEventListener("mouseup", () => { dragging = false; });
 
   window.addEventListener("mousemove", (e) => {
-    dom.cursorBadge.style.left = `${e.clientX}px`;
-    dom.cursorBadge.style.top = `${e.clientY}px`;
-
     if (dragging) {
       const dx = (e.clientX - lastMouseX) / renderer.camera.zoom;
       const dy = (e.clientY - lastMouseY) / renderer.camera.zoom;
@@ -872,7 +934,6 @@ async function boot() {
       bridge.setHover(tx, ty);
     } else {
       mouseOnCanvas = false;
-      dom.cursorBadge.classList.add("hidden");
     }
   });
 
@@ -984,7 +1045,15 @@ async function boot() {
     syncDirtyState();
     if (needOverlayRefresh) buildOverlayLines();
     updatePopups(dt);
-    renderer.render(now / 1000, isAimingVisual);
+
+    const dn = bridge.readDayNight();
+    const phase = getTimePhaseInfo(dn);
+    const fire = findNearestCampfire(Math.round(playerVis.x), Math.round(playerVis.y));
+    renderer.render(now / 1000, isAimingVisual, {
+      dayR: phase.dayR, dayG: phase.dayG, dayB: phase.dayB, dayA: phase.dayA,
+      torchOn: dn.torchLit, torchX: playerVis.x, torchY: playerVis.y, torchR: 7.0,
+      fireOn: fire.found, fireX: fire.x, fireY: fire.y, fireR: 6.2,
+    });
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

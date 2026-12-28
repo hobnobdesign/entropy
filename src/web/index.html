@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Entropy — Phase 4</title>
+  <title>Entropy — Open-World Survival</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -13,14 +13,15 @@
 
   <header id="hud-top" class="panel">
     <div class="title">
-      ENTROPY <span class="badge">PHASE 4</span>
+      ENTROPY
       <span id="stat-sector" class="sector-badge">Sector 0, 0</span>
+      <span id="stat-time" class="time-badge">Day 1 · Morning</span>
     </div>
 
     <div class="vitals-group">
       <div class="bar-widget">
         <div class="bar-label">
-          <span>HP <span id="bleed-badge" class="bleed-badge hidden">BLEED</span></span>
+          <span>HP</span>
           <strong id="stat-hp">100/100</strong>
         </div>
         <div class="bar-track"><div id="hp-bar-fill" class="bar-fill hp"></div></div>
@@ -49,9 +50,9 @@
     </div>
 
     <div class="stats">
-      <span>Wt <strong id="stat-carry">0/80</strong></span>
+      <span>Pkt <strong id="stat-carry">0/80</strong></span>
+      <span id="stat-pack-wrap" class="hidden">Pack <strong id="stat-pack">0/100</strong></span>
       <span>Kills <strong id="stat-kills">0</strong></span>
-      <span><strong id="stat-path">—</strong></span>
     </div>
 
     <div class="controls">
@@ -68,26 +69,33 @@
     </div>
   </header>
 
-  <!-- Unified Right Dock: Nearby Loot sits directly ABOVE Inventory so you compare both in one glance! -->
-  <div id="right-dock">
-    <aside id="proximity-panel" class="panel hidden">
-      <div class="drawer-header proximity-header">
-        <span id="proximity-title">Nearby Loot</span>
-        <button id="btn-take-all" class="btn-good" type="button">Take All [G]</button>
-      </div>
-      <div id="proximity-body" class="drawer-body"></div>
-    </aside>
+  <!-- Active Status Effect Icons (top-left below HUD; hover for quick summary, click for full treatment/help guide!) -->
+  <div id="status-bar" class="status-bar"></div>
 
-    <aside id="inventory-panel" class="panel hidden">
-      <div class="drawer-header">
-        <span>Your Gear &amp; Inventory</span>
-        <button id="btn-inv-close" type="button">✕</button>
-      </div>
-      <div id="inventory-body" class="drawer-body"></div>
-    </aside>
-  </div>
+  <!-- Fixed Top-Right Hover Inspector: shows whatever is under your cursor (map tile, entity, corpse, item, or status!) -->
+  <aside id="hover-inspector" class="panel">
+    <div id="hover-inspector-body" class="hover-inspector-body"></div>
+  </aside>
 
-  <!-- Independent Crafting Drawer (can be open AT THE SAME TIME as Inventory!) -->
+  <!-- Contextual Nearby Loot Panel: floats UP TOP cleanly to the left of right-side panels! -->
+  <aside id="proximity-panel" class="panel hidden">
+    <div class="drawer-header proximity-header">
+      <span id="proximity-title">Nearby Loot</span>
+      <button id="btn-take-all" class="btn-good" type="button">Take All [G]</button>
+    </div>
+    <div id="proximity-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Independent Right-Side Inventory Panel (below Top-Right Hover Inspector) -->
+  <aside id="inventory-panel" class="panel hidden">
+    <div class="drawer-header">
+      <span>Your Gear &amp; Inventory</span>
+      <button id="btn-inv-close" type="button">✕</button>
+    </div>
+    <div id="inventory-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Independent Crafting Panel (docks neatly beside Inventory when BOTH are open!) -->
   <aside id="crafting-panel" class="panel hidden">
     <div class="drawer-header craft-header">
       <span>Tag-Based Crafting</span>
@@ -105,8 +113,16 @@
     <div id="skills-body" class="drawer-body"></div>
   </aside>
 
-  <div id="cursor-badge" class="cursor-badge hidden"></div>
-  <div id="item-tooltip" class="panel item-tooltip hidden"></div>
+  <!-- Clickable Context / Help Modal for Status Effects & Items -->
+  <div id="context-modal-backdrop" class="modal-backdrop hidden">
+    <div id="context-modal" class="panel context-modal">
+      <div class="drawer-header context-header">
+        <span id="context-modal-title">Details</span>
+        <button id="btn-context-close" type="button">✕</button>
+      </div>
+      <div id="context-modal-body" class="context-modal-body"></div>
+    </div>
+  </div>
 
   <div id="gameover-banner" class="panel hidden">
     <h2>YOU HAVE FALLEN</h2>
@@ -123,7 +139,7 @@
   </aside>
 
   <footer id="hud-help" class="panel">
-    Click: walk / fight / chop trees / scoop pond water &nbsp;|&nbsp; I: Inventory &nbsp;|&nbsp; B: Craft (Water Vessel &amp; Campfire!) &nbsp;|&nbsp; K: Skills &nbsp;|&nbsp; G: Loot All &nbsp;|&nbsp; F: Shoot &nbsp;|&nbsp; F5/F9: Save/Load
+    Click: walk / fight / chop trees / scoop pond water &nbsp;|&nbsp; I: Inventory &nbsp;|&nbsp; B: Craft (Torch, Vessel, Campfire) &nbsp;|&nbsp; K: Skills &nbsp;|&nbsp; Click status icons or ? for help
   </footer>
 
   <script type="module" src="/main.js"></script>

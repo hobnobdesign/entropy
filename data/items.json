@@ -146,11 +146,11 @@
     "heal": 4,
     "hunger": 15,
     "thirst": 6,
-    "maxDur": 4500,
+    "maxDur": 16000,
     "capBonus": 0,
     "maxStack": 30,
     "visModel": 0,
-    "desc": "Foraged flora (+15 Food, +6 Water). Perishable — craft into salve or trail meal."
+    "desc": "Foraged flora (+15 Food, +6 Water). Lasts ~4 days; craft into salve or trail meal."
   },
   {
     "id": 10,
@@ -248,11 +248,11 @@
     "heal": 12,
     "hunger": 42,
     "thirst": 8,
-    "maxDur": 3600,
+    "maxDur": 14000,
     "capBonus": 0,
     "maxStack": 15,
     "visModel": 0,
-    "desc": "Prepared herbal trail mix (+42 Food, +8 Water, +12 HP). Lasts several days."
+    "desc": "Prepared herbal trail mix (+42 Food, +8 Water, +12 HP). Lasts ~3.5 days."
   },
   {
     "id": 16,
@@ -265,11 +265,11 @@
     "heal": 2,
     "hunger": 22,
     "thirst": 0,
-    "maxDur": 1400,
+    "maxDur": 4800,
     "capBonus": 0,
     "maxStack": 15,
     "visModel": 0,
-    "desc": "Spoils quickly! Roast at a Campfire for hearty, longer-lasting food."
+    "desc": "Fresh game meat (~1.2 days shelf life). Roast at a Campfire so it lasts 3 days!"
   },
   {
     "id": 17,
@@ -299,11 +299,11 @@
     "heal": 22,
     "hunger": 65,
     "thirst": 0,
-    "maxDur": 3200,
+    "maxDur": 12000,
     "capBonus": 0,
     "maxStack": 15,
     "visModel": 0,
-    "desc": "Fire-seared roast (+65 Food, +22 HP). Keeps much longer than raw meat."
+    "desc": "Fire-seared roast (+65 Food, +22 HP). Lasts ~3 full days."
   },
   {
     "id": 19,
@@ -355,5 +355,22 @@
     "maxStack": 5,
     "visModel": 0,
     "desc": "Boiled & purified water (+58 Water, +6 HP). Returns your empty Water Vessel when drunk."
+  },
+  {
+    "id": 22,
+    "name": "Lit Torch",
+    "tags": ["WOOD", "WEAPON_MELEE", "LIGHT_SOURCE"],
+    "weight": 5,
+    "damage": 14,
+    "range": 1,
+    "apCost": 105,
+    "heal": 0,
+    "hunger": 0,
+    "thirst": 0,
+    "maxDur": 2000,
+    "capBonus": 0,
+    "maxStack": 1,
+    "visModel": 5,
+    "desc": "Oil-soaked wooden torch. Equip in Melee to cast warm light & restore full night vision (unequip in daytime to save burn time!)."
   }
 ]

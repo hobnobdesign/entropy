@@ -30,6 +30,7 @@ out vec3 vColor;
 out float vVis;
 out float vSprite;
 out float vElev;
+out vec2 vWorldPos;
 
 void main() {
   float wx = aTransform.x;
@@ -83,9 +84,9 @@ void main() {
     size = vec2(uIso.x * 1.45, uIso.y * 1.75);
     offset = vec2(0.0, -uIso.y * 0.35);
   } else if (sprite > 8.5 && sprite < 9.5) {
-    // 9: Fallen Corpse / Carcass
-    size = vec2(uIso.x * 1.35, uIso.y * 1.45);
-    offset = vec2(0.0, -uIso.y * 0.05);
+    // 9: Species-Accurate Fallen Corpse / Carcass in Blood Pool
+    size = vec2(uIso.x * 1.75, uIso.y * 1.75);
+    offset = vec2(0.0, -uIso.y * 0.08);
   } else if (sprite > 9.5 && sprite < 10.5) {
     // 10: Hostile Predator (0=Wolf, 1=Boar, 2=Grizzly Bear)
     float hop = max(0.0, subZ - 0.45) * uIso.z;
@@ -121,6 +122,7 @@ void main() {
   vVis = aColorVis.a;
   vSprite = sprite;
   vElev = elev;
+  vWorldPos = vec2(wx, wy);
 }
 `;
 
@@ -130,12 +132,16 @@ precision highp float;
 uniform float uXray;
 uniform float uTime;
 uniform float uAiming;
+uniform vec4  uDayTint;    // r, g, b, ambient brightness (0.32 night .. 1.0 day)
+uniform vec4  uTorchLight; // wx, wy, radius, active(0/1)
+uniform vec4  uFireLight;  // wx, wy, radius, active(0/1)
 
 in vec2 vLocal;
 in vec3 vColor;
 in float vVis;
 in float vSprite;
 in float vElev;
+in vec2 vWorldPos;
 
 out vec4 outColor;
 
@@ -144,6 +150,26 @@ vec3 applyFogTint(vec3 col, float vis) {
   float luma = dot(col, vec3(0.299, 0.587, 0.114));
   vec3 muted = mix(vec3(luma), col, 0.40);
   return muted * vec3(0.38, 0.44, 0.54);
+}
+
+vec3 applyDayNightLight(vec3 col, vec2 wpos) {
+  vec3 lit = col * uDayTint.rgb * uDayTint.a;
+  float flick = 0.92 + 0.08 * sin(uTime * 11.0 + wpos.x * 2.1 + wpos.y * 1.7);
+  float warm = 0.0;
+  if (uTorchLight.w > 0.5) {
+    float d = length(wpos - uTorchLight.xy);
+    warm = max(warm, clamp(1.0 - d / max(0.5, uTorchLight.z), 0.0, 1.0));
+  }
+  if (uFireLight.w > 0.5) {
+    float d = length(wpos - uFireLight.xy);
+    warm = max(warm, clamp(1.0 - d / max(0.5, uFireLight.z), 0.0, 1.0));
+  }
+  if (warm > 0.01) {
+    // Warm amber firelight lifts shadows and casts cozy golden glow at night!
+    vec3 fireCol = col * vec3(1.18, 0.96, 0.74) * flick;
+    lit = mix(lit, max(lit, fireCol), pow(warm, 0.85) * 0.95);
+  }
+  return lit;
 }
 
 float sdSeg(vec2 p, vec2 a, vec2 b) {
@@ -204,6 +230,7 @@ void main() {
     bool showRanged = (rangedVis > 0) && (uAiming > 0.5 || meleeVis == 0);
     bool inWepMetal = false;
     bool inWepWood = false;
+    bool inTorchFlame = false;
 
     if (showRanged) {
       if (rangedVis == 1) {
@@ -237,15 +264,25 @@ void main() {
       float blade = sdSeg(p, vec2(0.44, 0.06), vec2(0.76, -0.26));
       inWepWood  = (grip < 0.055);
       inWepMetal = (blade < 0.115);
+    } else if (meleeVis == 5) {
+      // Lit Torch held in hand!
+      float handle = sdSeg(p, vec2(0.26, 0.30), vec2(0.56, -0.24));
+      float sway = sin(uTime * 13.0) * 0.05;
+      float flame = length(vec2((p.x - 0.58 - sway) * 1.15, (p.y + 0.38) * 0.85));
+      inWepWood = (handle < 0.068);
+      inTorchFlame = (flame < 0.19);
     }
 
     if (uXray > 0.5) {
-      if (!inHead && !inBody && !inPack && !inWepMetal && !inWepWood) discard;
-      col = mix(vec3(0.25, 0.92, 1.0), vec3(0.88, 1.0, 1.0), (inWepMetal || inWepWood) ? 0.65 : 0.25) * scan;
+      if (!inHead && !inBody && !inPack && !inWepMetal && !inWepWood && !inTorchFlame) discard;
+      col = mix(vec3(0.25, 0.92, 1.0), vec3(0.88, 1.0, 1.0), (inWepMetal || inWepWood || inTorchFlame) ? 0.65 : 0.25) * scan;
       alpha = 0.65;
     } else {
       vec2 sp = vec2(bp.x * 1.45, (bp.y - 0.78) * 3.8);
-      if (inWepMetal) {
+      if (inTorchFlame) {
+        float core = length(p - vec2(0.58, -0.34));
+        col = mix(vec3(1.0, 0.95, 0.50), vec3(1.0, 0.45, 0.10), clamp(core * 5.5, 0.0, 1.0));
+      } else if (inWepMetal) {
         col = (meleeVis == 2 && !showRanged) ? vec3(0.76, 0.45, 0.32) : vec3(0.86, 0.93, 0.98);
       } else if (inWepWood) {
         col = (meleeVis == 2 && !showRanged) ? vec3(0.56, 0.30, 0.20) : vec3(0.64, 0.43, 0.24);
@@ -458,27 +495,109 @@ void main() {
     alpha = clamp(fade, 0.25, 0.92);
 
   } else if (vSprite < 9.5) {
-    // 9: SPRITE_CORPSE — fallen body/carcass + pulsing golden glint while unlooted
+    // 9: SPRITE_CORPSE — Species-Accurate Fallen Body Sprawled in a Pool of Blood!
     vec2 p = vLocal;
-    bool hasLoot = (vVis > 1.5);
-    vec2 torso = vec2(p.x * 1.18, (p.y - 0.22) * 2.55);
-    vec2 head  = vec2((p.x + 0.52) * 3.0, (p.y - 0.14) * 3.2);
-    bool inBody = (dot(torso, torso) < 0.46 || dot(head, head) < 0.26);
+    int code = int(floor(vVis));
+    int kind = code >> 2;
+    bool hasLoot = ((code >> 1) & 1) == 1;
+    bool isVis = (code & 1) == 1;
 
-    float pulse = 0.75 + 0.25 * sin(uTime * 4.5);
-    float glint = abs(p.x) * 3.8 + abs(p.y + 0.36) * 2.6;
-    bool inGlint = hasLoot && (glint < 0.55 * pulse);
+    // Organic irregular crimson blood pool beneath the fallen body
+    vec2 bp1 = vec2((p.x + 0.04) * 1.05, (p.y - 0.22) * 2.15);
+    vec2 bp2 = vec2((p.x - 0.26) * 1.65, (p.y - 0.30) * 2.75);
+    float pool = min(dot(bp1, bp1), dot(bp2, bp2));
+    bool inPool = (pool < 0.62);
+
+    bool inBody = false;
+    bool inHead = false;
+    bool inAccent = false;
+
+    if (kind <= 3) {
+      // Fallen Humanoid Raider: sprawled colored tunic, fallen dark helmet & outstretched limbs
+      float torso = sdSeg(p, vec2(-0.34, 0.16), vec2(0.24, 0.24));
+      float leg1  = sdSeg(p, vec2(-0.32, 0.18), vec2(-0.62, 0.38));
+      float leg2  = sdSeg(p, vec2(-0.32, 0.14), vec2(-0.58, 0.02));
+      float arm1  = sdSeg(p, vec2(0.14, 0.18),  vec2(0.32, -0.06));
+      float head  = length(p - vec2(0.42, 0.24));
+      inBody = (torso < 0.20 || leg1 < 0.085 || leg2 < 0.085 || arm1 < 0.075);
+      inHead = (head < 0.16);
+    } else if (kind == 4) {
+      // Fallen Timber Wolf: grey sprawled quadruped + pointed ears + bushy tail
+      float torso = sdSeg(p, vec2(-0.34, 0.18), vec2(0.26, 0.20));
+      float tail  = sdSeg(p, vec2(-0.36, 0.18), vec2(-0.68, 0.32));
+      float ear1  = sdSeg(p, vec2(0.38, 0.12),  vec2(0.46, -0.06));
+      float head  = length(p - vec2(0.40, 0.20));
+      inBody   = (torso < 0.17 || tail < 0.08 || ear1 < 0.055);
+      inHead   = (head < 0.14);
+      inAccent = (tail < 0.05 && p.x < -0.52);
+    } else if (kind == 5) {
+      // Fallen Feral Boar: stout bristled brown body + visible curved ivory tusks!
+      float torso = length((p - vec2(-0.04, 0.20)) * vec2(1.0, 1.55));
+      float tusk  = sdSeg(p, vec2(0.42, 0.22), vec2(0.64, 0.04));
+      inBody   = (torso < 0.36);
+      inHead   = (length(p - vec2(0.36, 0.22)) < 0.18);
+      inAccent = (tusk < 0.058);
+    } else if (kind == 6) {
+      // Fallen Grizzly Bear: massive dark umber carcass + round ears!
+      float torso = length((p - vec2(-0.06, 0.18)) * vec2(0.82, 1.35));
+      float head  = length(p - vec2(0.46, 0.18));
+      float ear   = length(p - vec2(0.46, -0.02));
+      inBody   = (torso < 0.44 || ear < 0.09);
+      inHead   = (head < 0.21);
+      inAccent = (length(p - vec2(0.62, 0.22)) < 0.10);
+    } else if (kind == 7) {
+      // Fallen Forest Deer: fawn body + unmistakable branching tan antlers + white tail!
+      float torso = sdSeg(p, vec2(-0.32, 0.22), vec2(0.22, 0.18));
+      float neck  = sdSeg(p, vec2(0.20, 0.18),  vec2(0.40, 0.06));
+      float ant1  = sdSeg(p, vec2(0.42, 0.02),  vec2(0.64, -0.26));
+      float ant2  = sdSeg(p, vec2(0.42, 0.02),  vec2(0.34, -0.28));
+      float tail  = length(p - vec2(-0.46, 0.22));
+      inBody   = (torso < 0.16 || neck < 0.09);
+      inHead   = (length(p - vec2(0.44, 0.06)) < 0.11);
+      inAccent = (ant1 < 0.042 || ant2 < 0.042 || tail < 0.095);
+    } else if (kind == 8) {
+      // Fallen Wild Hare: small compact carcass + long upright ears + white tail!
+      float torso = length((p - vec2(-0.02, 0.24)) * vec2(1.45, 2.0));
+      float ear1  = sdSeg(p, vec2(0.18, 0.16), vec2(0.36, -0.10));
+      float ear2  = sdSeg(p, vec2(0.22, 0.20), vec2(0.42, 0.02));
+      float tail  = length(p - vec2(-0.28, 0.26));
+      inBody   = (torso < 0.28 || ear1 < 0.05 || ear2 < 0.05);
+      inAccent = (tail < 0.09);
+    } else {
+      // Fallen Wild Bison: huge shaggy dark carcass + curved ivory horns!
+      float torso = length((p - vec2(-0.08, 0.18)) * vec2(0.80, 1.32));
+      float head  = length(p - vec2(0.44, 0.20));
+      float horn1 = sdSeg(p, vec2(0.46, 0.04), vec2(0.66, -0.16));
+      float horn2 = sdSeg(p, vec2(0.40, 0.04), vec2(0.30, -0.18));
+      inBody   = (torso < 0.44);
+      inHead   = (head < 0.20);
+      inAccent = (horn1 < 0.05 || horn2 < 0.05);
+    }
+
+    float pulse = 0.78 + 0.22 * sin(uTime * 4.5);
+    float glint = abs(p.x - 0.05) * 4.0 + abs(p.y + 0.44) * 2.8;
+    bool inGlint = hasLoot && isVis && (glint < 0.50 * pulse);
 
     if (uXray > 0.5) {
-      if (!inBody && !inGlint) discard;
-      col = (inGlint ? vec3(1.0, 0.88, 0.30) : vec3(0.95, 0.45, 0.35)) * scan;
-      alpha = inGlint ? 0.85 : 0.62;
+      if (!inBody && !inHead && !inGlint) discard;
+      col = (inGlint ? vec3(1.0, 0.88, 0.30) : mix(col, vec3(0.95, 0.40, 0.35), 0.45)) * scan;
+      alpha = inGlint ? 0.85 : 0.60;
     } else if (inGlint) {
       col = mix(vec3(1.0, 0.82, 0.22), vec3(1.0, 1.0, 0.82), 1.0 - glint);
+    } else if (inAccent) {
+      col = (kind == 7 && p.x < -0.25) ? vec3(0.96, 0.96, 0.92) : vec3(0.90, 0.86, 0.74);
+      col = applyFogTint(col, isVis ? 1.0 : 0.40);
+    } else if (inHead) {
+      col = (kind <= 3) ? vec3(0.22, 0.18, 0.20) : col * 0.85;
+      col = applyFogTint(col, isVis ? 1.0 : 0.40);
     } else if (inBody) {
-      float edge = smoothstep(0.32, 0.46, dot(torso, torso));
-      col = mix(col * 0.85, vec3(0.18, 0.08, 0.09), edge);
-      col = applyFogTint(col, min(vVis, 1.0));
+      col = col * (0.88 - p.y * 0.22);
+      col = applyFogTint(col, isVis ? 1.0 : 0.40);
+    } else if (inPool) {
+      float rim = smoothstep(0.38, 0.62, pool);
+      col = mix(vec3(0.46, 0.04, 0.06), vec3(0.24, 0.02, 0.04), rim);
+      alpha = 0.88;
+      col = applyFogTint(col, isVis ? 1.0 : 0.40);
     } else {
       discard;
     }
@@ -660,6 +779,11 @@ void main() {
     col = applyFogTint(col, vVis);
   }
 
+  // Apply organic Day/Night lighting & warm Torch/Campfire firelight on non-X-ray, non-UI, non-flame sprites
+  if (uXray < 0.5 && vSprite < 11.5 && (vSprite < 1.5 || (vSprite > 2.5 && vSprite < 4.5) || (vSprite > 5.5 && vSprite < 7.5) || vSprite > 8.5)) {
+    col = applyDayNightLight(col, vWorldPos);
+  }
+
   outColor = vec4(col, alpha);
 }
 `;
@@ -750,6 +874,11 @@ void main() {
   }
 
   if (alpha <= 0.015) discard;
+  // Apply organic Day/Night lighting & warm Torch/Campfire firelight on non-X-ray, non-UI, non-flame sprites
+  if (uXray < 0.5 && vSprite < 11.5 && (vSprite < 1.5 || (vSprite > 2.5 && vSprite < 4.5) || (vSprite > 5.5 && vSprite < 7.5) || vSprite > 8.5)) {
+    col = applyDayNightLight(col, vWorldPos);
+  }
+
   outColor = vec4(col, alpha);
 }
 `;
@@ -812,6 +941,11 @@ void main() {
   float edge = abs(vSegUv.y);
   float alpha = vColor.a * (1.0 - smoothstep(0.55, 1.0, edge));
   vec3 col = mix(vec3(1.0), vColor.rgb, smoothstep(0.0, 0.55, edge));
+  // Apply organic Day/Night lighting & warm Torch/Campfire firelight on non-X-ray, non-UI, non-flame sprites
+  if (uXray < 0.5 && vSprite < 11.5 && (vSprite < 1.5 || (vSprite > 2.5 && vSprite < 4.5) || (vSprite > 5.5 && vSprite < 7.5) || vSprite > 8.5)) {
+    col = applyDayNightLight(col, vWorldPos);
+  }
+
   outColor = vec4(col, alpha);
 }
 `;
@@ -877,6 +1011,9 @@ export class IsoRenderer {
     this.uWorldXray     = gl.getUniformLocation(this.worldProg, "uXray");
     this.uWorldTime     = gl.getUniformLocation(this.worldProg, "uTime");
     this.uWorldAiming   = gl.getUniformLocation(this.worldProg, "uAiming");
+    this.uWorldDayTint  = gl.getUniformLocation(this.worldProg, "uDayTint");
+    this.uWorldTorch    = gl.getUniformLocation(this.worldProg, "uTorchLight");
+    this.uWorldFire     = gl.getUniformLocation(this.worldProg, "uFireLight");
 
     this.groundPathProg = createProgram(gl, GROUND_PATH_VERT_SRC, GROUND_PATH_FRAG_SRC);
     this.uGpViewport = gl.getUniformLocation(this.groundPathProg, "uViewport");
@@ -1121,9 +1258,13 @@ export class IsoRenderer {
     };
   }
 
-  render(timeSec = 0, aiming = false) {
+  render(timeSec = 0, aiming = false, lighting = null) {
     const gl = this.gl;
-    gl.clearColor(0.035, 0.045, 0.056, 1.0);
+    const dayR = lighting?.dayR ?? 1.0;
+    const dayG = lighting?.dayG ?? 1.0;
+    const dayB = lighting?.dayB ?? 1.0;
+    const dayA = lighting?.dayA ?? 1.0;
+    gl.clearColor(0.025 * dayA + 0.01, 0.032 * dayA + 0.012, 0.044 * dayA + 0.018, 1.0);
     gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -1142,6 +1283,9 @@ export class IsoRenderer {
       gl.uniform1f(this.uWorldXray, 0.0);
       gl.uniform1f(this.uWorldTime, timeSec);
       gl.uniform1f(this.uWorldAiming, aiming ? 1.0 : 0.0);
+      gl.uniform4f(this.uWorldDayTint, dayR, dayG, dayB, dayA);
+      gl.uniform4f(this.uWorldTorch, lighting?.torchX ?? 0, lighting?.torchY ?? 0, lighting?.torchR ?? 6.5, lighting?.torchOn ? 1.0 : 0.0);
+      gl.uniform4f(this.uWorldFire,  lighting?.fireX  ?? 0, lighting?.fireY  ?? 0, lighting?.fireR  ?? 6.0, lighting?.fireOn  ? 1.0 : 0.0);
 
       gl.bindVertexArray(this.worldVao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.instanceCount);

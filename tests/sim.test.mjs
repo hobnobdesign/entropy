@@ -176,13 +176,17 @@ test("picking up nearby loot, equipping Canvas Backpack, and nesting items insid
   sim.exports.step();
 
   assert.equal(sim.readHdr(LAYOUT.HDR_EQ_BACKPACK_ITEM), bp.id);
-  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_CAPACITY), LAYOUT.BASE_CARRY_CAPACITY + 100);
+  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_CAPACITY), LAYOUT.BASE_CARRY_CAPACITY, "Equipping backpack must NOT inflate Pocket capacity");
+  assert.equal(sim.readHdr(LAYOUT.HDR_PACK_CAPACITY), 100, "Backpack must provide its own independent 100w capacity");
 
+  const pktWtBeforeStash = sim.readHdr(LAYOUT.HDR_CARRY_WEIGHT);
   sim.queueCommand(LAYOUT.CMD_STASH_ITEM, metalBefore.id);
   sim.exports.step();
   const stashed = sim.readAllItems().find((it) => it.id === metalBefore.id);
   assert.equal(stashed.loc, LAYOUT.ILOC_IN_CONTAINER);
   assert.equal(stashed.y, bp.id);
+  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_WEIGHT), pktWtBeforeStash - 20, "Stashing into Backpack must free Pocket weight");
+  assert.equal(sim.readHdr(LAYOUT.HDR_PACK_WEIGHT), 20, "Stashed item weight must count against Backpack capacity");
 });
 
 test("tag-based crafting consumes ingredients across pockets/backpack while preserving sharp tools", async () => {
@@ -490,14 +494,14 @@ test("Phase 4 skills & perks: Mud Runner cuts mud AP cost and Tier 2 Pack Mule b
   assert.equal(sim.readHdr(LAYOUT.HDR_SKILL_POINTS), 0);
   assert.equal(sim.exports.world_move_cost(mudTile.x, mudTile.y), 117, "Mud Runner must reduce Mud AP cost to 117");
 
-  // Grant 1 SP and unlock Tier 2 Pack Mule (id=1) -> +50 Max AP & +50 Carry Cap
+  // Grant 1 SP and unlock Tier 2 Pack Mule (id=1) -> +50 Max AP & +30 Pocket Cap (+20 Pack Cap when worn)
   const capBefore = sim.readHdr(LAYOUT.HDR_CARRY_CAPACITY);
   sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_SKILL_POINTS, 1, true);
   sim.queueCommand(LAYOUT.CMD_UNLOCK_PERK, 1);
   sim.exports.step();
   assert.ok((sim.readHdr(LAYOUT.HDR_PERK_MASK) & LAYOUT.PERK_PACK_MULE) !== 0);
   assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_MAX_AP), LAYOUT.DEFAULT_MAX_AP + 50);
-  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_CAPACITY), capBefore + 50);
+  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_CAPACITY), capBefore + 30);
 });
 
 test("Phase 4 open-world sector streaming: walking to east edge transitions cleanly to Sector (1, 0)", async () => {
@@ -625,6 +629,7 @@ test("armed enemies carry real weapons and drop their equipped weapon on death",
     sim.exports.step();
   }
   assert.equal(sim.exports.ent_is_corpse(2), 1);
+  assert.equal(sim.exports.ent_killed_by(2), LAYOUT.KIND_PLAYER, "Corpse must record killer's kind for environmental storytelling");
   const droppedPipe = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_CORPSE && it.owner === 2 && it.defId === 2);
   assert.ok(droppedPipe, "Scavenger corpse must drop their actual equipped Rusty Pipe (defId=2)");
 });
@@ -865,4 +870,75 @@ test("world generation creates real terrain elevation (valleys, plains, hills) a
   );
   assert.ok(farmItems.some((it) => it.defId === 2), "Farmstead must contain Rusty Pipe");
   assert.ok(farmItems.some((it) => it.defId === 17), "Farmstead must contain Animal Hide");
+});
+
+test("fresh perishable food stays separate from decayed stacks instead of inheriting rapid spoilage", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Pick up adjacent fresh Wild Herbs (defId=9, maxDur=16000) at (31, 32)
+  const herbs1 = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_GROUND && it.defId === 9 && it.x === 31 && it.y === 32);
+  sim.queueCommand(LAYOUT.CMD_PICKUP_ITEM, herbs1.id);
+  sim.exports.step();
+
+  // Age herbs1 down to 25% freshness (4000 / 16000)
+  const h1Addr = LAYOUT.ITEMS_BASE + herbs1.id * LAYOUT.ITEM_INST_STRIDE;
+  sim.view.setInt16(h1Addr + LAYOUT.ITEM_OFF_DUR, 4000, true);
+
+  // Place a brand-new 100% fresh Wild Herbs stack at (31, 32) and pick it up -> MUST NOT merge into the 25% stale stack!
+  const freeSlot = 150;
+  const fAddr = LAYOUT.ITEMS_BASE + freeSlot * LAYOUT.ITEM_INST_STRIDE;
+  sim.view.setUint16(fAddr + LAYOUT.ITEM_OFF_DEF_ID, 9, true);
+  sim.view.setUint8(fAddr + LAYOUT.ITEM_OFF_LOC, LAYOUT.ILOC_GROUND);
+  sim.view.setInt16(fAddr + LAYOUT.ITEM_OFF_X, 31, true);
+  sim.view.setInt16(fAddr + LAYOUT.ITEM_OFF_Y, 32, true);
+  sim.view.setInt16(fAddr + LAYOUT.ITEM_OFF_DUR, 16000, true);
+  sim.view.setInt16(fAddr + LAYOUT.ITEM_OFF_MAX_DUR, 16000, true);
+  sim.view.setInt16(fAddr + LAYOUT.ITEM_OFF_QTY, 1, true);
+  sim.view.setInt16(fAddr + LAYOUT.ITEM_OFF_OWNER, 0, true);
+
+  sim.queueCommand(LAYOUT.CMD_PICKUP_ITEM, freeSlot);
+  sim.exports.step();
+
+  const invHerbs = sim.readAllItems().filter((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 9);
+  assert.equal(invHerbs.length, 2, "Stale (25%) and Fresh (100%) perishable foods must stay as 2 separate stacks");
+});
+
+test("Day/Night cycle dims ambient light & vision at night, and crafting/equipping a Lit Torch restores full night vision", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Starts in bright Morning daylight
+  assert.equal(sim.readHdr(LAYOUT.HDR_DAY_NUMBER), 1);
+  assert.equal(sim.readHdr(LAYOUT.HDR_LIGHT_LEVEL), 100);
+  // Tile 9 tiles east along open y=32 road (41, 32) is visible in daylight!
+  assert.equal(sim.exports.world_tile_vis(41, 32), LAYOUT.VIS_VISIBLE);
+
+  // Advance world_tick to Midnight (abs_t = 3200 -> world_tick = 2700 since DAY_START_OFFSET = 500)
+  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_WORLD_TICK, 2700, true);
+  sim.queueCommand(LAYOUT.CMD_WAIT);
+  sim.exports.step();
+  assert.equal(sim.readHdr(LAYOUT.HDR_LIGHT_LEVEL), 32, "Nighttime ambient light must drop to 32%");
+  assert.notEqual(sim.exports.world_tile_vis(41, 32), LAYOUT.VIS_VISIBLE, "Tile 9 spaces away must fall out of night vision without a Torch");
+
+  // Craft Lit Torch (Recipe 14: 1x WOOD + 1x CLOTH) from starter Wooden Branch + Cloth Rags!
+  assert.equal(sim.exports.can_craft_recipe(14), 1, "Should craft Lit Torch from starter Wood + Cloth");
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 14);
+  sim.exports.step();
+  const torch = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 22);
+  assert.ok(torch, "Crafted Lit Torch (defId=22) must appear in inventory");
+
+  // Equip Lit Torch in Melee slot -> sets HDR_TORCH_LIT=1 and immediately restores full 11-tile night vision!
+  sim.queueCommand(LAYOUT.CMD_EQUIP_ITEM, torch.id);
+  sim.exports.step();
+  assert.equal(sim.readHdr(LAYOUT.HDR_TORCH_LIT), 1, "Equipping Lit Torch must activate HDR_TORCH_LIT");
+  assert.equal(sim.exports.world_tile_vis(41, 32), LAYOUT.VIS_VISIBLE, "Lit Torch must restore full 11-tile vision at night!");
+
+  // Verify Torch burns gently over ticks while equipped
+  const tAddr = LAYOUT.ITEMS_BASE + torch.id * LAYOUT.ITEM_INST_STRIDE;
+  const durBefore = sim.view.getInt16(tAddr + LAYOUT.ITEM_OFF_DUR, true);
+  sim.queueCommand(LAYOUT.CMD_WAIT);
+  sim.exports.step();
+  const durAfter = sim.view.getInt16(tAddr + LAYOUT.ITEM_OFF_DUR, true);
+  assert.ok(durAfter < durBefore, `Lit Torch must burn down while equipped (${durBefore} -> ${durAfter})`);
 });

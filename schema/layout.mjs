@@ -104,6 +104,7 @@ const ENT_LAST_PY_BASE     = allocEcs(MAX_ENTITIES, 2);
 const ENT_RENDER_IDX_BASE  = allocEcs(MAX_ENTITIES, 2);
 const ENT_WEAPON_DEF_BASE  = allocEcs(MAX_ENTITIES, 2);
 const ENT_TARGET_ID_BASE   = allocEcs(MAX_ENTITIES, 2);
+const ENT_KILLED_BY_BASE   = allocEcs(MAX_ENTITIES, 1);
 
 // Sub-allocations inside SCRATCH for A* pathfinding
 const ASTAR_G_BASE      = ARENA_SCRATCH.base;
@@ -127,7 +128,7 @@ export const SCHEMA = {
   TOTAL_BYTES,
 
   ABI_MAGIC: 0x454E5452, // "ENTR"
-  ABI_VERSION: 8,
+  ABI_VERSION: 9,
 
   CHUNK_SIZE,
   WORLD_CHUNKS_X,
@@ -210,6 +211,7 @@ export const SCHEMA = {
   ENT_RENDER_IDX_BASE,
   ENT_WEAPON_DEF_BASE,
   ENT_TARGET_ID_BASE,
+  ENT_KILLED_BY_BASE,
 
   // A* scratchpad sub-offsets
   ASTAR_G_BASE,
@@ -281,6 +283,13 @@ export const SCHEMA = {
   HDR_NEAR_CAMPFIRE:      248, // 1 if player is within 2 tiles of a lit campfire
   HDR_NEAR_WATER:         252, // 1 if player is adjacent to a water tile
   HDR_HOVER_ELEV:         256, // elevation (0..3) of hovered tile
+  HDR_PACK_WEIGHT:        260, // weight of items inside equipped backpack
+  HDR_PACK_CAPACITY:      264, // max weight capacity of equipped backpack (0 if none)
+  HDR_TIME_OF_DAY:        268, // 0..3999 tick within current day/night cycle
+  HDR_DAY_NUMBER:         272, // 1-indexed survival day counter
+  HDR_LIGHT_LEVEL:        276, // 0..100 ambient daylight percentage
+  HDR_TORCH_LIT:          280, // 1 if player holds an equipped lit Torch
+  HDR_HOVER_CORPSE:       284, // entity_id of visible/explored corpse on hovered tile, or -1
 
   // ItemDef field byte offsets (stride 52 = 13 x i32)
   IDEF_OFF_ID:        0,
@@ -352,6 +361,7 @@ export const SCHEMA = {
   TAG_WATER_DIRTY:   1 << 15, // Unpurified pond water (purify at Campfire!)
   TAG_WATER_CLEAN:   1 << 16, // Purified safe drinking water
   TAG_PERISHABLE:    1 << 17, // Food whose dur ticks down with world_tick until spoiled!
+  TAG_LIGHT_SOURCE:  1 << 18, // Casts warm light & restores night vision when equipped!
 
   // Skill IDs
   SKILL_ATHLETICS: 0,
@@ -465,9 +475,12 @@ export const SCHEMA = {
   AI_FLEE:   3,
   AI_GRAZE:  4,
 
-  // Vision, Hearing & Movement Costs
+  // Vision, Hearing, Day/Night & Movement Costs
   PLAYER_VISION_RADIUS: 11,
+  PLAYER_NIGHT_VISION:  6,
   PLAYER_HEAR_RADIUS:   6,
+  DAY_CYCLE_TICKS:      4000, // 4000 ticks = 1 full organic Day/Night (~5.2 turns Day + ~2.8 turns Night)
+  DAY_START_OFFSET:     500,  // Start at bright Morning!
   ENEMY_VISION_RADIUS:  9,
   RANGED_MAX_RANGE:     9,
   BASE_CARRY_CAPACITY:  80,

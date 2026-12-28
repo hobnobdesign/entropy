@@ -146,12 +146,24 @@ export class WasmBridge {
       if ((flags & LAYOUT.EFLAG_CORPSE) === 0) continue;
       out.push({
         id,
-        x:    this.view.getInt16(LAYOUT.ENT_X_BASE + id * 2, true),
-        y:    this.view.getInt16(LAYOUT.ENT_Y_BASE + id * 2, true),
-        kind: this.view.getUint8(LAYOUT.ENT_KIND_BASE + id),
+        x:        this.view.getInt16(LAYOUT.ENT_X_BASE + id * 2, true),
+        y:        this.view.getInt16(LAYOUT.ENT_Y_BASE + id * 2, true),
+        kind:     this.view.getUint8(LAYOUT.ENT_KIND_BASE + id),
+        killedBy: this.view.getUint8(LAYOUT.ENT_KILLED_BY_BASE + id),
       });
     }
     return out;
+  }
+
+  readDayNight() {
+    this._ensureFreshViews();
+    return {
+      day:        this.readHdr(LAYOUT.HDR_DAY_NUMBER),
+      timeOfDay:  this.readHdr(LAYOUT.HDR_TIME_OF_DAY),
+      lightLevel: this.readHdr(LAYOUT.HDR_LIGHT_LEVEL),
+      torchLit:   this.readHdr(LAYOUT.HDR_TORCH_LIT) !== 0,
+      nearFire:   this.readHdr(LAYOUT.HDR_NEAR_CAMPFIRE) !== 0,
+    };
   }
 
   /**

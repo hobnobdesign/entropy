@@ -109,9 +109,153 @@ html, body {
   font-size: 10px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(181, 140, 255, 0.16);
+  color: var(--purple);
+  border: 1px solid rgba(181, 140, 255, 0.35);
+}
+
+.time-badge {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: rgba(255, 208, 92, 0.16);
+  color: #ffe08a;
+  border: 1px solid rgba(255, 208, 92, 0.42);
+}
+.time-badge.dusk {
+  background: rgba(247, 134, 51, 0.22);
+  color: #ffbe80;
+  border-color: rgba(247, 134, 51, 0.55);
+}
+.time-badge.night {
+  background: rgba(98, 126, 224, 0.24);
+  color: #b8cbff;
+  border-color: rgba(120, 148, 240, 0.55);
+}
+
+/* Status Effect Icon Strip (top-left below HUD bar) */
+.status-bar {
+  position: fixed;
+  top: 64px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 440px;
+  z-index: 12;
+  pointer-events: auto;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px 4px 6px;
+  border-radius: 5px;
+  background: rgba(11, 17, 23, 0.90);
+  border: 1px solid rgba(150, 180, 195, 0.32);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  backdrop-filter: blur(5px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  transition: transform 90ms ease, border-color 110ms ease;
+}
+.status-chip:hover { transform: translateY(-1px); border-color: #ffffff; }
+.status-chip svg { width: 16px; height: 16px; display: block; flex-shrink: 0; }
+.status-chip.danger { border-color: rgba(239, 77, 74, 0.78); color: #ff9c99; background: rgba(70, 16, 18, 0.88); }
+.status-chip.warn   { border-color: rgba(247, 158, 51, 0.72); color: #ffd48a; background: rgba(62, 38, 12, 0.86); }
+.status-chip.buff   { border-color: rgba(69, 216, 126, 0.65); color: #9effc4; background: rgba(14, 52, 30, 0.86); }
+.status-chip.night  { border-color: rgba(126, 156, 255, 0.65); color: #c4d6ff; background: rgba(20, 28, 62, 0.88); }
+.status-chip.fire   { border-color: rgba(255, 148, 52, 0.72); color: #ffc98a; background: rgba(64, 30, 10, 0.88); }
+
+/* Fixed Top-Right Hover Inspector (replaces cursor-following modals!) */
+#hover-inspector {
+  top: 64px;
+  right: 12px;
+  width: 372px;
+  height: 118px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  border-color: rgba(62, 240, 228, 0.40);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  z-index: 12;
+}
+.hover-inspector-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.hi-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hi-title { font-weight: 800; font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hi-sub   { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hi-desc  { font-size: 11px; color: #b7ccd6; line-height: 1.32; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hi-hint  { font-size: 10px; color: var(--cyan); font-weight: 600; }
+
+/* Clickable Context / Help Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 8, 12, 0.62);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+.context-modal {
+  position: relative;
+  width: min(440px, 92vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-color: rgba(62, 240, 228, 0.55);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.85);
+}
+.context-header { color: var(--cyan) !important; }
+.context-modal-body {
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ctx-box {
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.ctx-box.cure {
+  background: rgba(69, 216, 126, 0.10);
+  border-color: rgba(69, 216, 126, 0.38);
+}
+.ctx-box.penalty {
+  background: rgba(239, 77, 74, 0.10);
+  border-color: rgba(239, 77, 74, 0.40);
+}
+.ctx-label {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
   color: var(--muted);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  margin-bottom: 4px;
+}
+.btn-help-icon {
+  padding: 2px 7px !important;
+  font-weight: 800;
+  border-color: rgba(62, 240, 228, 0.45);
+  color: var(--cyan);
 }
 
 .bleed-badge {
@@ -195,50 +339,38 @@ button.sp-ready    { background: rgba(181, 140, 255, 0.24); border-color: var(--
 .btn-good    { border-color: rgba(69, 216, 126, 0.55); color: #9effc4; }
 .btn-dim     { color: var(--muted); }
 
-/* Unified Right-Side Dock: Nearby Loot on TOP, Inventory directly underneath — zero glance across screen! */
-#right-dock {
-  position: fixed;
-  top: 64px;
-  right: 12px;
-  bottom: 44px;
-  width: 372px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  pointer-events: none;
-  z-index: 10;
-}
-
-#right-dock > .panel {
-  position: static;
-  pointer-events: auto;
-  width: 100%;
-}
-
-/* Contextual Nearby Loot Panel — sits cleanly at the TOP of the right dock above Inventory! */
+/* Contextual Nearby Loot Panel: floats UP TOP cleanly to the LEFT of open right-side windows! */
 #proximity-panel {
-  flex: 0 0 auto;
-  max-height: 38%;
+  top: 64px;
+  right: 394px;
+  width: 316px;
+  max-height: 310px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   border-color: rgba(247, 158, 51, 0.52);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.58);
+  transition: right 140ms ease-out;
+  z-index: 11;
 }
+#proximity-panel.shift-two { right: 770px; }
 .proximity-header { color: #ffd166 !important; border-bottom-color: rgba(247, 158, 51, 0.30) !important; }
 
-/* Independent Right-Side Inventory Panel — sits directly below Nearby Loot (or fills dock when no loot nearby) */
+/* Independent Right-Side Inventory Panel (below Fixed Top-Right Hover Inspector) */
 #inventory-panel {
-  flex: 1 1 auto;
-  min-height: 0;
+  top: 190px;
+  right: 12px;
+  bottom: 44px;
+  width: 372px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  z-index: 10;
 }
 
 /* Independent Crafting Panel — sits cleanly beside Inventory when BOTH are open! */
 #crafting-panel {
-  top: 64px;
+  top: 190px;
   right: 12px;
   bottom: 44px;
   width: 365px;

@@ -29,6 +29,44 @@
     )
   )
 
+  ;; Compute Day Number, Time of Day (0..3999), and ambient Daylight percentage (32..100).
+  ;; Cycle: 0..399 Dawn, 400..2399 Day (~4 turns), 2400..2799 Dusk, 2800..3999 Night (~2.4 turns).
+  (func $daynight_sync
+    (local $abs_t i32)
+    (local $tod i32)
+    (local $day i32)
+    (local $light i32)
+
+    (local.set $abs_t (i32.add (i32.load (global.get $HDR_WORLD_TICK)) (global.get $DAY_START_OFFSET)))
+    (local.set $day   (i32.add (i32.const 1) (i32.div_s (local.get $abs_t) (global.get $DAY_CYCLE_TICKS))))
+    (local.set $tod   (i32.rem_s (local.get $abs_t) (global.get $DAY_CYCLE_TICKS)))
+
+    (if (i32.lt_s (local.get $tod) (i32.const 400))
+      (then
+        ;; Dawn: smoothly brighten 32 -> 100
+        (local.set $light (i32.add (i32.const 32) (i32.div_s (i32.mul (local.get $tod) (i32.const 68)) (i32.const 400))))
+      )
+      (else
+        (if (i32.lt_s (local.get $tod) (i32.const 2400))
+          (then (local.set $light (i32.const 100))) ;; Full Daylight
+          (else
+            (if (i32.lt_s (local.get $tod) (i32.const 2800))
+              (then
+                ;; Dusk: smoothly dim 100 -> 32
+                (local.set $light (i32.sub (i32.const 100) (i32.div_s (i32.mul (i32.sub (local.get $tod) (i32.const 2400)) (i32.const 68)) (i32.const 400))))
+              )
+              (else (local.set $light (i32.const 32))) ;; Moonlit Night
+            )
+          )
+        )
+      )
+    )
+
+    (i32.store (global.get $HDR_DAY_NUMBER)  (local.get $day))
+    (i32.store (global.get $HDR_TIME_OF_DAY) (local.get $tod))
+    (i32.store (global.get $HDR_LIGHT_LEVEL) (local.get $light))
+  )
+
   ;; Recompute derived player stats (Max HP, Max AP, Speed) from Skills, Perks & Vitals (Hunger/Thirst).
   (func $skills_recalc_derived
     (local $ath i32)
@@ -50,10 +88,15 @@
       (then (local.set $max_ap (i32.add (local.get $max_ap) (i32.const 50))))
     )
 
-    ;; Base speed 100 + 4% per Athletics level; dehydration/starvation slows you down!
+    ;; Base speed 100 + 4% per Athletics level; Well-Fed & Hydrated gives +5% Speed, dehydration/starvation slows!
     (local.set $spd (i32.add (global.get $DEFAULT_SPEED) (i32.mul (i32.sub (local.get $ath) (i32.const 1)) (i32.const 4))))
     (local.set $hunger (i32.load (global.get $HDR_PLAYER_HUNGER)))
     (local.set $thirst (i32.load (global.get $HDR_PLAYER_THIRST)))
+    (if (i32.and (i32.ge_s (local.get $hunger) (i32.const 800))
+                 (i32.and (i32.ge_s (local.get $thirst) (i32.const 800))
+                          (i32.eqz (i32.load (global.get $HDR_PLAYER_BLEED)))))
+      (then (local.set $spd (i32.add (local.get $spd) (i32.const 5))))
+    )
     (if (i32.lt_s (local.get $hunger) (i32.const 200))
       (then (local.set $spd (i32.sub (local.get $spd) (i32.const 10))))
     )
@@ -205,8 +248,12 @@
       (then (return))
     )
 
-    ;; Tick freshness of carried perishable foods smoothly with world_tick!
+    ;; Sync Day/Night clock, tick perishable food freshness & burn equipped Lit Torch!
+    (call $daynight_sync)
     (call $items_tick_perishables (local.get $delta))
+    (if (i32.ne (i32.load (global.get $HDR_TORCH_LIT)) (i32.const 0))
+      (then (call $items_wear_weapon (i32.load (global.get $HDR_EQ_MELEE_ITEM)) (local.get $delta)))
+    )
 
     ;; Accumulate ticks and fire survival pulse every 150 ticks
     (local.set $acc (i32.add (i32.load (global.get $HDR_BLEED_ACCUM)) (local.get $delta)))
@@ -246,6 +293,20 @@
               (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
               (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
               (i32.const 3) (i32.const 2)
+            )
+          )
+        )
+
+        ;; Well-Fed & Hydrated passive recovery (+1 HP per pulse when healthy & unbleeding)
+        (if (i32.and (i32.ge_s (local.get $hunger) (i32.const 800))
+                     (i32.and (i32.ge_s (local.get $thirst) (i32.const 800))
+                              (i32.eqz (i32.load (global.get $HDR_PLAYER_BLEED)))))
+          (then
+            (if (i32.lt_s (i32.load (global.get $HDR_PLAYER_HP)) (i32.load (global.get $HDR_PLAYER_MAX_HP)))
+              (then
+                (i32.store (global.get $HDR_PLAYER_HP) (i32.add (i32.load (global.get $HDR_PLAYER_HP)) (i32.const 1)))
+                (i32.store16 (i32.add (global.get $ENT_HP_BASE) (i32.shl (local.get $pid) (i32.const 1))) (i32.load (global.get $HDR_PLAYER_HP)))
+              )
             )
           )
         )

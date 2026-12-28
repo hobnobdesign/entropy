@@ -415,7 +415,8 @@
       )
     )
 
-    ;; 4b. Fallen Enemy Corpses (vis = 2.0 if unlooted items remain, 1.0 if empty, 0.40 in explored fog)
+    ;; 4b. Species-Accurate Fallen Corpses in Blood Pools!
+    ;;     vis encodes (kind * 4 + (hasLoot ? 2 : 0) + (isVisible ? 1 : 0)) + 0.5; RGB = species coat/tunic!
     (local.set $id (i32.const 2))
     (block $bc
       (loop $lc
@@ -427,11 +428,30 @@
             (local.set $vis_state (call $world_tile_vis (local.get $ex) (local.get $ey)))
             (if (i32.gt_u (local.get $vis_state) (global.get $VIS_UNSEEN))
               (then
+                (local.set $kind (call $ent_kind (local.get $id)))
+                ;; Pick authentic species coat/tunic color so fallen bodies are recognizable at a glance!
+                (local.set $r (f32.const 0.86)) (local.set $g (f32.const 0.28)) (local.set $b (f32.const 0.24))
+                (if (i32.eq (local.get $kind) (global.get $KIND_SCOUT)) (then (local.set $r (f32.const 0.94)) (local.set $g (f32.const 0.54)) (local.set $b (f32.const 0.18))))
+                (if (i32.eq (local.get $kind) (global.get $KIND_BRUTE)) (then (local.set $r (f32.const 0.80)) (local.set $g (f32.const 0.18)) (local.set $b (f32.const 0.36))))
+                (if (i32.eq (local.get $kind) (global.get $KIND_WOLF))  (then (local.set $r (f32.const 0.58)) (local.set $g (f32.const 0.62)) (local.set $b (f32.const 0.66))))
+                (if (i32.eq (local.get $kind) (global.get $KIND_BOAR))  (then (local.set $r (f32.const 0.48)) (local.set $g (f32.const 0.30)) (local.set $b (f32.const 0.24))))
+                (if (i32.eq (local.get $kind) (global.get $KIND_BEAR))  (then (local.set $r (f32.const 0.36)) (local.set $g (f32.const 0.22)) (local.set $b (f32.const 0.14))))
+                (if (i32.eq (local.get $kind) (global.get $KIND_DEER))  (then (local.set $r (f32.const 0.78)) (local.set $g (f32.const 0.56)) (local.set $b (f32.const 0.34))))
+                (if (i32.eq (local.get $kind) (global.get $KIND_HARE))  (then (local.set $r (f32.const 0.74)) (local.set $g (f32.const 0.68)) (local.set $b (f32.const 0.58))))
+                (if (i32.eq (local.get $kind) (global.get $KIND_BISON)) (then (local.set $r (f32.const 0.44)) (local.set $g (f32.const 0.28)) (local.set $b (f32.const 0.19))))
+
                 (local.set $vis_f
-                  (select
-                    (select (f32.const 2.0) (f32.const 1.0) (call $corpse_has_loot (local.get $id)))
-                    (f32.const 0.40)
-                    (i32.eq (local.get $vis_state) (global.get $VIS_VISIBLE))
+                  (f32.add
+                    (f32.convert_i32_s
+                      (i32.or
+                        (i32.shl (local.get $kind) (i32.const 2))
+                        (i32.or
+                          (select (i32.const 2) (i32.const 0) (call $corpse_has_loot (local.get $id)))
+                          (select (i32.const 1) (i32.const 0) (i32.eq (local.get $vis_state) (global.get $VIS_VISIBLE)))
+                        )
+                      )
+                    )
+                    (f32.const 0.5)
                   )
                 )
                 (call $push_render_instance
@@ -439,7 +459,7 @@
                   (f32.convert_i32_s (local.get $ey))
                   (f32.add (f32.convert_i32_s (call $world_tile_elev (local.get $ex) (local.get $ey))) (f32.const 0.24))
                   (f32.convert_i32_s (global.get $SPRITE_CORPSE))
-                  (f32.const 0.62) (f32.const 0.24) (f32.const 0.24)
+                  (local.get $r) (local.get $g) (local.get $b)
                   (local.get $vis_f)
                 )
               )

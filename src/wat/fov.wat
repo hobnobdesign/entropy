@@ -109,10 +109,27 @@
       )
     )
 
-    ;; 2. Illuminate tiles within PLAYER_VISION_RADIUS that have clear LOS
+    ;; 2. Illuminate tiles within dynamic Day/Night vision radius (Torch & Campfire restore full night vision!)
     (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
     (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
-    (local.set $rad (global.get $PLAYER_VISION_RADIUS))
+    (local.set $rad
+      (select
+        (global.get $PLAYER_VISION_RADIUS)
+        (i32.add
+          (global.get $PLAYER_NIGHT_VISION)
+          (i32.div_s
+            (i32.mul
+              (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_LIGHT_LEVEL)) (i32.const 32)))
+              (i32.sub (global.get $PLAYER_VISION_RADIUS) (global.get $PLAYER_NIGHT_VISION))
+            )
+            (i32.const 68)
+          )
+        )
+        (i32.or (i32.ne (i32.load (global.get $HDR_TORCH_LIT)) (i32.const 0))
+                (i32.ne (i32.load (global.get $HDR_NEAR_CAMPFIRE)) (i32.const 0)))
+      )
+    )
+    (local.set $rad (call $clamp_i32 (local.get $rad) (global.get $PLAYER_NIGHT_VISION) (global.get $PLAYER_VISION_RADIUS)))
     (local.set $rad2 (i32.mul (local.get $rad) (local.get $rad)))
 
     (local.set $dy (i32.sub (i32.const 0) (local.get $rad)))

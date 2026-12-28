@@ -43,6 +43,8 @@ const ICONS = {
   20: `<svg viewBox="0 0 28 28"><rect x="11" y="4" width="6" height="4" rx="1" fill="#8b6239" stroke="#182026" stroke-width="1.4"/><path d="M9 8h10l3 5v8c0 2-2 3-8 3s-8-1-8-3v-8l3-5z" fill="#7a8c62" stroke="#182026" stroke-width="1.5"/><path d="M7 15c3-2 5 2 8 0s4 1 6 0v6c0 1.5-2 2.5-7 2.5S7 22.5 7 21v-6z" fill="#5d6e3b"/><circle cx="12" cy="18" r="1.2" fill="#3b4722"/><circle cx="17" cy="19" r="1" fill="#3b4722"/></svg>`,
   // 21: Clean Water
   21: `<svg viewBox="0 0 28 28"><rect x="11" y="4" width="6" height="4" rx="1" fill="#8b6239" stroke="#182026" stroke-width="1.4"/><path d="M9 8h10l3 5v8c0 2-2 3-8 3s-8-1-8-3v-8l3-5z" fill="#7fc8e8" stroke="#182026" stroke-width="1.5"/><path d="M7 14c3-2 5 2 8 0s4 1 6 0v7c0 1.5-2 2.5-7 2.5S7 22.5 7 21v-7z" fill="#2da7e0"/><path d="M10 12l2-2" stroke="#e8fbff" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  // 22: Lit Torch
+  22: `<svg viewBox="0 0 28 28"><path d="M8 24l7-12" stroke="#8b5a2b" stroke-width="3.6" stroke-linecap="round"/><path d="M13 13l4 2-1.5 3-4-2z" fill="#c9bfa8" stroke="#182026" stroke-width="1"/><path d="M18 3c2 3 4 5 3 8.5a4.2 4.2 0 0 1-7.5-1.5c.8-2.5 2.5-4.2 4.5-7z" fill="#ff7b1c" stroke="#182026" stroke-width="1.1"/><path d="M17.5 6.5c1 1.8 1.8 3 1.2 4.5a2 2 0 0 1-3.4-.6c.4-1.3 1.2-2.4 2.2-3.9z" fill="#ffe46b"/></svg>`,
   // 0: Campfire icon (for Build Campfire recipe!)
   0: `<svg viewBox="0 0 28 28"><path d="M6 22l16-6M6 16l16 6" stroke="#7d4f28" stroke-width="3" stroke-linecap="round"/><path d="M14 4c3 4 6 7 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 0 2 1 3 2 3-1-3 0-5 1-7z" fill="#f57c24" stroke="#182026" stroke-width="1.2"/><path d="M14 10c2 2.5 3 4 3 6a3 3 0 0 1-6 0c0-2 1.5-3.5 3-6z" fill="#ffe169"/></svg>`,
 };

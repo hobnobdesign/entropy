@@ -167,5 +167,18 @@
     "toolTag": null,
     "flags": ["NEEDS_FIRE"],
     "desc": "Boil Dirty Pond Water at a lit Campfire into safe Clean Water (+58 Water)."
+  },
+  {
+    "id": 14,
+    "name": "Lit Torch",
+    "outputDefId": 22,
+    "apCost": 70,
+    "reqTag1": "WOOD",
+    "reqCount1": 1,
+    "reqTag2": "CLOTH",
+    "reqCount2": 1,
+    "toolTag": null,
+    "flags": [],
+    "desc": "Wrap 1x [CLOTH] onto 1x [WOOD] for a melee Torch that illuminates the night."
   }
 ]

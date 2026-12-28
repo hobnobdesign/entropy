@@ -81,6 +81,12 @@
   (func $ent_set_target_id (param $id i32) (param $tid i32)
     (i32.store16 (i32.add (global.get $ENT_TARGET_ID_BASE) (i32.shl (local.get $id) (i32.const 1))) (local.get $tid))
   )
+  (func $ent_killed_by (export "ent_killed_by") (param $id i32) (result i32)
+    (i32.load8_u (i32.add (global.get $ENT_KILLED_BY_BASE) (local.get $id)))
+  )
+  (func $ent_set_killed_by (param $id i32) (param $killer_kind i32)
+    (i32.store8 (i32.add (global.get $ENT_KILLED_BY_BASE) (local.get $id)) (local.get $killer_kind))
+  )
 
   ;; Spawn an entity into a specific slot (1 for player, or next free slot >= 2).
   ;; Returns allocated entity_id, or -1 if pool full or tile occupied/impassable.
@@ -137,6 +143,7 @@
     (i32.store16 (i32.add (global.get $ENT_RENDER_IDX_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.const -1))
     (i32.store16 (i32.add (global.get $ENT_WEAPON_DEF_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.const 0))
     (i32.store16 (i32.add (global.get $ENT_TARGET_ID_BASE)  (i32.shl (local.get $id) (i32.const 1))) (i32.const -1))
+    (i32.store8  (i32.add (global.get $ENT_KILLED_BY_BASE)  (local.get $id)) (i32.const 255))
 
     ;; Register spatial occupancy on world tile
     (local.set $taddr (call $world_tile_addr (local.get $x) (local.get $y)))
@@ -229,10 +236,14 @@
         (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
       )
       (else
-        ;; Keep dead creature/raider as a lootable corpse (drops their equipped weapon or meat/hide!)
+        ;; Keep dead creature/raider as a lootable corpse (record killer's kind for environmental storytelling!)
         (call $ent_set_flags
           (local.get $id)
           (i32.or (call $ent_flags (local.get $id)) (global.get $EFLAG_CORPSE))
+        )
+        (call $ent_set_killed_by
+          (local.get $id)
+          (select (call $ent_kind (local.get $attacker_id)) (i32.const 255) (i32.gt_s (local.get $attacker_id) (i32.const 0)))
         )
         (if (i32.eq (local.get $attacker_id) (i32.load (global.get $HDR_PLAYER_ID)))
           (then

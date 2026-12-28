@@ -55,6 +55,7 @@
     (local $occ i32)
     (local $vis i32)
     (local $los i32)
+    (local $cid i32)
 
     (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
     (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
@@ -62,6 +63,7 @@
     (local.set $hy (i32.load (global.get $HDR_HOVER_Y)))
 
     (i32.store (global.get $HDR_HOVER_ENTITY) (i32.const -1))
+    (i32.store (global.get $HDR_HOVER_CORPSE) (i32.const -1))
     (i32.store (global.get $HDR_HOVER_LOS) (i32.const 0))
     (i32.store (global.get $HDR_HOVER_HIT_CHANCE) (i32.const 0))
     (i32.store (global.get $HDR_HOVER_TERRAIN) (i32.const -1))
@@ -100,6 +102,23 @@
         (i32.store (global.get $HDR_HOVER_MOVE_COST) (call $world_move_cost (local.get $hx) (local.get $hy)))
         (i32.store (global.get $HDR_HOVER_WALL) (call $world_tile_wall (local.get $hx) (local.get $hy)))
         (i32.store (global.get $HDR_HOVER_ELEV) (call $world_tile_elev (local.get $hx) (local.get $hy)))
+        ;; Detect visible/explored fallen corpse on hovered tile for environmental storytelling!
+        (local.set $cid (i32.const 2))
+        (block $fc_done
+          (loop $fc_lp
+            (br_if $fc_done (i32.ge_s (local.get $cid) (global.get $MAX_ENTITIES)))
+            (if (i32.and (call $ent_is_corpse (local.get $cid))
+                         (i32.and (i32.eq (call $ent_x (local.get $cid)) (local.get $hx))
+                                  (i32.eq (call $ent_y (local.get $cid)) (local.get $hy))))
+              (then
+                (i32.store (global.get $HDR_HOVER_CORPSE) (local.get $cid))
+                (br $fc_done)
+              )
+            )
+            (local.set $cid (i32.add (local.get $cid) (i32.const 1)))
+            (br $fc_lp)
+          )
+        )
       )
     )
     (if (i32.eq (local.get $vis) (global.get $VIS_VISIBLE))
@@ -518,6 +537,7 @@
     )
     (call $ecs_spawn_sector_enemies (i32.const 0) (i32.const 0))
     (call $items_spawn_initial_world_loot)
+    (call $daynight_sync)
     (call $skills_recalc_derived)
 
     (drop (call $fov_recompute (i32.const 0)))
@@ -527,6 +547,7 @@
 
   ;; Called by JS immediately after loading a binary Save snapshot into WASM memory.
   (func $post_load_refresh (export "post_load_refresh")
+    (call $daynight_sync)
     (call $skills_recalc_derived)
     (call $items_recalc_stats)
     (call $recompute_hover_info)
