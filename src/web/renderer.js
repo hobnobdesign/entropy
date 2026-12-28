@@ -874,11 +874,6 @@ void main() {
   }
 
   if (alpha <= 0.015) discard;
-  // Apply organic Day/Night lighting & warm Torch/Campfire firelight on non-X-ray, non-UI, non-flame sprites
-  if (uXray < 0.5 && vSprite < 11.5 && (vSprite < 1.5 || (vSprite > 2.5 && vSprite < 4.5) || (vSprite > 5.5 && vSprite < 7.5) || vSprite > 8.5)) {
-    col = applyDayNightLight(col, vWorldPos);
-  }
-
   outColor = vec4(col, alpha);
 }
 `;
@@ -941,11 +936,6 @@ void main() {
   float edge = abs(vSegUv.y);
   float alpha = vColor.a * (1.0 - smoothstep(0.55, 1.0, edge));
   vec3 col = mix(vec3(1.0), vColor.rgb, smoothstep(0.0, 0.55, edge));
-  // Apply organic Day/Night lighting & warm Torch/Campfire firelight on non-X-ray, non-UI, non-flame sprites
-  if (uXray < 0.5 && vSprite < 11.5 && (vSprite < 1.5 || (vSprite > 2.5 && vSprite < 4.5) || (vSprite > 5.5 && vSprite < 7.5) || vSprite > 8.5)) {
-    col = applyDayNightLight(col, vWorldPos);
-  }
-
   outColor = vec4(col, alpha);
 }
 `;
