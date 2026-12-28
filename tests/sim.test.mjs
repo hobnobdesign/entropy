@@ -593,3 +593,118 @@ test("Phase 4 binary Save/Load round-trips authoritative WASM arenas cleanly", a
   assert.equal(sim.readHdr(LAYOUT.HDR_PERK_MASK), savedPerkMask);
   assert.equal(sim.readHdr(LAYOUT.HDR_RENDER_COUNT), savedRenderCount, "post_load_refresh must rebuild exact GPU render buffer");
 });
+
+test("armed enemies carry real weapons and drop their equipped weapon on death", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Guaranteed ruin Raiders in Sector (0,0): #2 Scavenger (Rusty Pipe=2), #3 Scout (Scrap Crossbow=3), #4 Brute (Iron Cleaver=13)
+  assert.equal(sim.exports.ent_kind(2), LAYOUT.KIND_SCAVENGER);
+  assert.equal(sim.exports.ent_weapon_def(2), 2, "Scavenger #2 should wield Rusty Pipe");
+  assert.equal(sim.exports.ent_kind(3), LAYOUT.KIND_SCOUT);
+  assert.equal(sim.exports.ent_weapon_def(3), 3, "Raider Scout #3 should wield Scrap Crossbow");
+  assert.equal(sim.exports.ent_kind(4), LAYOUT.KIND_BRUTE);
+  assert.equal(sim.exports.ent_weapon_def(4), 13, "Brute #4 should wield Iron Cleaver");
+
+  // Defeat Scavenger #2 and verify their Rusty Pipe drops directly on their corpse!
+  for (let iter = 0; iter < 30 && sim.exports.ent_is_alive(2); iter++) {
+    const px = sim.readHdr(LAYOUT.HDR_PLAYER_X);
+    const py = sim.readHdr(LAYOUT.HDR_PLAYER_Y);
+    const ex = sim.exports.ent_x(2);
+    const ey = sim.exports.ent_y(2);
+    const dist = Math.max(Math.abs(ex - px), Math.abs(ey - py));
+    if (sim.exports.los_clear(px, py, ex, ey) && dist <= LAYOUT.RANGED_MAX_RANGE) {
+      sim.queueCommand(LAYOUT.CMD_SHOOT_TILE, ex, ey);
+    } else if (py > 27) {
+      sim.queueCommand(LAYOUT.CMD_CLICK_TILE, 32, 27);
+    } else if (px > 29) {
+      sim.queueCommand(LAYOUT.CMD_CLICK_TILE, 29, 27);
+    } else {
+      sim.queueCommand(LAYOUT.CMD_WAIT);
+    }
+    sim.exports.step();
+  }
+  assert.equal(sim.exports.ent_is_corpse(2), 1);
+  const droppedPipe = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_CORPSE && it.owner === 2 && it.defId === 2);
+  assert.ok(droppedPipe, "Scavenger corpse must drop their actual equipped Rusty Pipe (defId=2)");
+});
+
+test("ecosystem spawns hostile predators & non-hostile wildlife with working flee & retaliation instincts", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Verify predators (Wolf, Boar, Bear) & wildlife (Deer, Hare, Bison) all exist with proper factions
+  const kinds = new Map();
+  let hareId = -1;
+  let deerId = -1;
+  let bisonId = -1;
+  for (let id = 2; id < LAYOUT.MAX_ENTITIES; id++) {
+    if (!sim.exports.ent_is_alive(id)) continue;
+    const k = sim.exports.ent_kind(id);
+    kinds.set(k, (kinds.get(k) || 0) + 1);
+    if (k === LAYOUT.KIND_HARE && hareId < 0) hareId = id;
+    if (k === LAYOUT.KIND_DEER && deerId < 0) deerId = id;
+    if (k === LAYOUT.KIND_BISON && bisonId < 0) bisonId = id;
+  }
+
+  assert.ok((kinds.get(LAYOUT.KIND_WOLF) || 0) >= 1, "Expected Timber Wolves");
+  assert.ok((kinds.get(LAYOUT.KIND_BOAR) || 0) >= 1, "Expected Feral Boars");
+  assert.ok((kinds.get(LAYOUT.KIND_BEAR) || 0) >= 1, "Expected Grizzly Bears");
+  assert.ok((kinds.get(LAYOUT.KIND_DEER) || 0) >= 2, "Expected Forest Deer herd");
+  assert.ok((kinds.get(LAYOUT.KIND_HARE) || 0) >= 1, "Expected Wild Hares");
+  assert.ok((kinds.get(LAYOUT.KIND_BISON) || 0) >= 2, "Expected Wild Bison herd");
+  assert.equal(sim.exports.ent_faction(deerId), LAYOUT.FACTION_WILDLIFE);
+  assert.equal(sim.exports.ent_faction(bisonId), LAYOUT.FACTION_WILDLIFE);
+
+  // Wild Hare #7 starts near spawn at (29, 34) — within flight radius (4) of player at (32, 32)!
+  // After waiting a turn, Hare's flee instinct should trigger AI_FLEE and move it farther from (32, 32).
+  const hareDistBefore = Math.max(Math.abs(sim.exports.ent_x(hareId) - 32), Math.abs(sim.exports.ent_y(hareId) - 32));
+  sim.queueCommand(LAYOUT.CMD_WAIT);
+  sim.exports.step();
+  sim.queueCommand(LAYOUT.CMD_WAIT);
+  sim.exports.step();
+  const hareDistAfter = Math.max(Math.abs(sim.exports.ent_x(hareId) - 32), Math.abs(sim.exports.ent_y(hareId) - 32));
+  assert.ok(
+    hareDistAfter > hareDistBefore || sim.exports.ent_ai_state(hareId) === LAYOUT.AI_FLEE,
+    `Expected Wild Hare to bolt away from player (dist ${hareDistBefore} -> ${hareDistAfter})`
+  );
+
+  // Calm Wild Bison should NOT target the player while unprovoked
+  assert.notEqual(sim.exports.ent_target_id(bisonId), 1, "Unprovoked Wild Bison must stay peaceful toward player");
+
+  // Shoot the Wild Bison (or provoke it in LOS) -> must retaliate and lock onto player!
+  // Walk east along road until Bison is in LOS and ranged reach
+  for (let i = 0; i < 12; i++) {
+    const px = sim.readHdr(LAYOUT.HDR_PLAYER_X);
+    const py = sim.readHdr(LAYOUT.HDR_PLAYER_Y);
+    const bx = sim.exports.ent_x(bisonId);
+    const by = sim.exports.ent_y(bisonId);
+    const dist = Math.max(Math.abs(bx - px), Math.abs(by - py));
+    if (sim.exports.los_clear(px, py, bx, by) && dist <= LAYOUT.RANGED_MAX_RANGE) {
+      sim.queueCommand(LAYOUT.CMD_SHOOT_TILE, bx, by);
+      sim.exports.step();
+      break;
+    }
+    sim.queueCommand(LAYOUT.CMD_CLICK_TILE, Math.min(40, px + 3), 32);
+    sim.exports.step();
+    for (let s = 0; s < 4; s++) {
+      if (sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_IDX) >= sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_LEN)) break;
+      sim.queueCommand(LAYOUT.CMD_STEP_PATH);
+      sim.exports.step();
+    }
+  }
+  assert.equal(sim.exports.ent_target_id(bisonId), 1, "Provoked Wild Bison must retaliate against player");
+  assert.equal(sim.exports.ent_ai_state(bisonId), LAYOUT.AI_CHASE);
+});
+
+test("roasting food over firewood crafts Roasted Meat (Recipe 9)", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Starter kit includes Canned Rations (FOOD) + Wooden Branch (WOOD) -> Recipe 9: Roasted Meat!
+  assert.equal(sim.exports.can_craft_recipe(9), 1, "Should be able to craft Roasted Meat with starter food + wood");
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 9);
+  sim.exports.step();
+  const roast = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 18);
+  assert.ok(roast, "Crafted Roasted Meat (defId=18) must appear in inventory");
+});

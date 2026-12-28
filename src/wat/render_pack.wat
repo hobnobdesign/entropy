@@ -81,6 +81,10 @@
     (local $item_id i32)
     (local $ix i32)
     (local $iy i32)
+    (local $wep_def i32)
+    (local $gear_mask i32)
+    (local $hp_pack f32)
+    (local $hover_ent i32)
 
     (call $reset_render_buffer)
 
@@ -262,18 +266,29 @@
       )
     )
 
-    ;; 3. Hover cursor ring (crimson if hovering visible enemy, cyan/amber if walkable, red if blocked)
+    ;; 3. Hover cursor ring (crimson if hostile/predator, emerald if wildlife, cyan/amber if walkable, red if blocked)
     (local.set $hx (i32.load (global.get $HDR_HOVER_X)))
     (local.set $hy (i32.load (global.get $HDR_HOVER_Y)))
     (if (i32.and (call $world_in_bounds (local.get $hx) (local.get $hy))
                  (i32.gt_u (call $world_tile_vis (local.get $hx) (local.get $hy)) (global.get $VIS_UNSEEN)))
       (then
-        (if (i32.gt_s (i32.load (global.get $HDR_HOVER_ENTITY)) (i32.const 1))
+        (local.set $hover_ent (i32.load (global.get $HDR_HOVER_ENTITY)))
+        (if (i32.gt_s (local.get $hover_ent) (i32.const 1))
           (then
-            ;; Hostile target lock
-            (local.set $r (f32.const 1.00))
-            (local.set $g (f32.const 0.28))
-            (local.set $b (f32.const 0.28))
+            (if (i32.eq (call $ent_faction (local.get $hover_ent)) (global.get $FACTION_WILDLIFE))
+              (then
+                ;; Peaceful / Defensive wildlife highlight: warm emerald-gold
+                (local.set $r (f32.const 0.48))
+                (local.set $g (f32.const 0.90))
+                (local.set $b (f32.const 0.54))
+              )
+              (else
+                ;; Hostile Raider or Predator target lock
+                (local.set $r (f32.const 1.00))
+                (local.set $g (f32.const 0.28))
+                (local.set $b (f32.const 0.28))
+              )
+            )
           )
           (else
             (if (i32.eq (i32.load (global.get $HDR_HOVER_WALL)) (global.get $WALL_TREE))
@@ -393,14 +408,15 @@
       )
     )
 
-    ;; 4c. Sound / Proximity Sense pings for UNSEEN hostiles lurking close behind walls (dist <= PLAYER_HEAR_RADIUS)
+    ;; 4c. Sound / Proximity Sense pings for UNSEEN hostiles/predators lurking close behind walls
     (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
     (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
     (local.set $id (i32.const 2))
     (block $bs
       (loop $ls
         (br_if $bs (i32.ge_s (local.get $id) (global.get $MAX_ENTITIES)))
-        (if (call $ent_is_alive (local.get $id))
+        (if (i32.and (call $ent_is_alive (local.get $id))
+                     (i32.ne (call $ent_faction (local.get $id)) (global.get $FACTION_WILDLIFE)))
           (then
             (local.set $ex (call $ent_x (local.get $id)))
             (local.set $ey (call $ent_y (local.get $id)))
@@ -428,7 +444,7 @@
       )
     )
 
-    ;; 4b. Visible hostile NPCs
+    ;; 4d. Visible NPCs: Armed Raiders (with held weapons!), Wild Predators, and Non-Hostile Wildlife
     (local.set $id (i32.const 2))
     (block $be
       (loop $le
@@ -452,41 +468,108 @@
                     (f32.convert_i32_s (call $max_i32 (i32.const 1) (call $ent_max_hp (local.get $id))))
                   )
                 )
+                ;; Fractional HP packing in [0.02 .. 0.98] so floor(vis) cleanly holds weapon mask or animal sub-kind!
+                (local.set $hp_pack
+                  (f32.add (f32.const 0.02) (f32.mul (local.get $hp_ratio) (f32.const 0.96)))
+                )
 
-                ;; Distinct enemy silhouettes/colors by archetype
-                (if (i32.eq (local.get $kind) (global.get $KIND_SCOUT))
+                (if (i32.ge_s (local.get $kind) (global.get $KIND_DEER))
                   (then
-                    ;; Fast Raider Scout: fiery orange
-                    (local.set $r (f32.const 0.98))
-                    (local.set $g (f32.const 0.56))
-                    (local.set $b (f32.const 0.18))
-                  )
-                  (else
-                    (if (i32.eq (local.get $kind) (global.get $KIND_BRUTE))
+                    ;; Non-Hostile Wildlife: Deer (sub 0), Hare (sub 1), Wild Bison (sub 2)
+                    (if (i32.eq (local.get $kind) (global.get $KIND_DEER))
                       (then
-                        ;; Heavy Brute: deep crimson-purple
-                        (local.set $r (f32.const 0.85))
-                        (local.set $g (f32.const 0.18))
-                        (local.set $b (f32.const 0.36))
+                        (local.set $r (f32.const 0.78)) (local.set $g (f32.const 0.56)) (local.set $b (f32.const 0.34))
                       )
                       (else
-                        ;; Scavenger: rusty red
-                        (local.set $r (f32.const 0.92))
-                        (local.set $g (f32.const 0.28))
-                        (local.set $b (f32.const 0.24))
+                        (if (i32.eq (local.get $kind) (global.get $KIND_HARE))
+                          (then
+                            (local.set $r (f32.const 0.74)) (local.set $g (f32.const 0.68)) (local.set $b (f32.const 0.58))
+                          )
+                          (else
+                            ;; Wild Bison: deep shaggy chestnut
+                            (local.set $r (f32.const 0.44)) (local.set $g (f32.const 0.28)) (local.set $b (f32.const 0.19))
+                          )
+                        )
+                      )
+                    )
+                    (call $push_render_instance
+                      (f32.convert_i32_s (local.get $ex))
+                      (f32.convert_i32_s (local.get $ey))
+                      (f32.const 0.45)
+                      (f32.convert_i32_s (global.get $SPRITE_ANIMAL_WILDLIFE))
+                      (local.get $r) (local.get $g) (local.get $b)
+                      (f32.add (f32.convert_i32_s (i32.sub (local.get $kind) (global.get $KIND_DEER))) (local.get $hp_pack))
+                    )
+                  )
+                  (else
+                    (if (i32.ge_s (local.get $kind) (global.get $KIND_WOLF))
+                      (then
+                        ;; Hostile Predators: Timber Wolf (sub 0), Feral Boar (sub 1), Grizzly Bear (sub 2)
+                        (if (i32.eq (local.get $kind) (global.get $KIND_WOLF))
+                          (then
+                            (local.set $r (f32.const 0.60)) (local.set $g (f32.const 0.64)) (local.set $b (f32.const 0.68))
+                          )
+                          (else
+                            (if (i32.eq (local.get $kind) (global.get $KIND_BOAR))
+                              (then
+                                (local.set $r (f32.const 0.48)) (local.set $g (f32.const 0.30)) (local.set $b (f32.const 0.24))
+                              )
+                              (else
+                                ;; Grizzly Bear: dark umber apex coat
+                                (local.set $r (f32.const 0.36)) (local.set $g (f32.const 0.22)) (local.set $b (f32.const 0.14))
+                              )
+                            )
+                          )
+                        )
+                        (call $push_render_instance
+                          (f32.convert_i32_s (local.get $ex))
+                          (f32.convert_i32_s (local.get $ey))
+                          (f32.const 0.45)
+                          (f32.convert_i32_s (global.get $SPRITE_ANIMAL_PREDATOR))
+                          (local.get $r) (local.get $g) (local.get $b)
+                          (f32.add (f32.convert_i32_s (i32.sub (local.get $kind) (global.get $KIND_WOLF))) (local.get $hp_pack))
+                        )
+                      )
+                      (else
+                        ;; Armed Humanoid Raiders: encode equipped weapon visual model in floor(vis) + hp_pack in fract(vis)!
+                        (if (i32.eq (local.get $kind) (global.get $KIND_SCOUT))
+                          (then
+                            (local.set $r (f32.const 0.98)) (local.set $g (f32.const 0.56)) (local.set $b (f32.const 0.18))
+                          )
+                          (else
+                            (if (i32.eq (local.get $kind) (global.get $KIND_BRUTE))
+                              (then
+                                (local.set $r (f32.const 0.85)) (local.set $g (f32.const 0.18)) (local.set $b (f32.const 0.36))
+                              )
+                              (else
+                                (local.set $r (f32.const 0.92)) (local.set $g (f32.const 0.28)) (local.set $b (f32.const 0.24))
+                              )
+                            )
+                          )
+                        )
+
+                        (local.set $gear_mask (i32.const 0))
+                        (local.set $wep_def (call $ent_weapon_def (local.get $id)))
+                        (if (i32.gt_s (local.get $wep_def) (i32.const 0))
+                          (then
+                            (if (i32.ne (i32.and (call $idef_tags (local.get $wep_def)) (global.get $TAG_WEAPON_RANGED)) (i32.const 0))
+                              (then (local.set $gear_mask (i32.shl (call $idef_vis_model (local.get $wep_def)) (i32.const 3))))
+                              (else (local.set $gear_mask (call $idef_vis_model (local.get $wep_def))))
+                            )
+                          )
+                        )
+
+                        (call $push_render_instance
+                          (f32.convert_i32_s (local.get $ex))
+                          (f32.convert_i32_s (local.get $ey))
+                          (f32.const 0.45)
+                          (f32.convert_i32_s (global.get $SPRITE_ENEMY_MARKER))
+                          (local.get $r) (local.get $g) (local.get $b)
+                          (f32.add (f32.convert_i32_s (local.get $gear_mask)) (local.get $hp_pack))
+                        )
                       )
                     )
                   )
-                )
-
-                ;; Encode HP ratio into vis channel in [0.55..1.0] or pass 1.0 (full visible)
-                (call $push_render_instance
-                  (f32.convert_i32_s (local.get $ex))
-                  (f32.convert_i32_s (local.get $ey))
-                  (f32.const 0.45)
-                  (f32.convert_i32_s (global.get $SPRITE_ENEMY_MARKER))
-                  (local.get $r) (local.get $g) (local.get $b)
-                  (f32.add (f32.const 0.50) (f32.mul (local.get $hp_ratio) (f32.const 0.50)))
                 )
               )
             )

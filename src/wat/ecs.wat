@@ -54,7 +54,10 @@
   (func $ent_kind (export "ent_kind") (param $id i32) (result i32)
     (i32.load8_u (i32.add (global.get $ENT_KIND_BASE) (local.get $id)))
   )
-  (func $ent_ai_state (param $id i32) (result i32)
+  (func $ent_faction (export "ent_faction") (param $id i32) (result i32)
+    (i32.load8_u (i32.add (global.get $ENT_FACTION_BASE) (local.get $id)))
+  )
+  (func $ent_ai_state (export "ent_ai_state") (param $id i32) (result i32)
     (i32.load8_u (i32.add (global.get $ENT_AI_STATE_BASE) (local.get $id)))
   )
   (func $ent_set_ai_state (param $id i32) (param $s i32)
@@ -65,6 +68,18 @@
   )
   (func $ent_set_seen (param $id i32) (param $s i32)
     (i32.store8 (i32.add (global.get $ENT_SEEN_BASE) (local.get $id)) (local.get $s))
+  )
+  (func $ent_weapon_def (export "ent_weapon_def") (param $id i32) (result i32)
+    (i32.load16_s (i32.add (global.get $ENT_WEAPON_DEF_BASE) (i32.shl (local.get $id) (i32.const 1))))
+  )
+  (func $ent_set_weapon_def (param $id i32) (param $def_id i32)
+    (i32.store16 (i32.add (global.get $ENT_WEAPON_DEF_BASE) (i32.shl (local.get $id) (i32.const 1))) (local.get $def_id))
+  )
+  (func $ent_target_id (export "ent_target_id") (param $id i32) (result i32)
+    (i32.load16_s (i32.add (global.get $ENT_TARGET_ID_BASE) (i32.shl (local.get $id) (i32.const 1))))
+  )
+  (func $ent_set_target_id (param $id i32) (param $tid i32)
+    (i32.store16 (i32.add (global.get $ENT_TARGET_ID_BASE) (i32.shl (local.get $id) (i32.const 1))) (local.get $tid))
   )
 
   ;; Spawn an entity into a specific slot (1 for player, or next free slot >= 2).
@@ -120,6 +135,8 @@
     (i32.store16 (i32.add (global.get $ENT_LAST_PX_BASE)    (i32.shl (local.get $id) (i32.const 1))) (i32.const -1))
     (i32.store16 (i32.add (global.get $ENT_LAST_PY_BASE)    (i32.shl (local.get $id) (i32.const 1))) (i32.const -1))
     (i32.store16 (i32.add (global.get $ENT_RENDER_IDX_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.const -1))
+    (i32.store16 (i32.add (global.get $ENT_WEAPON_DEF_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.const 0))
+    (i32.store16 (i32.add (global.get $ENT_TARGET_ID_BASE)  (i32.shl (local.get $id) (i32.const 1))) (i32.const -1))
 
     ;; Register spatial occupancy on world tile
     (local.set $taddr (call $world_tile_addr (local.get $x) (local.get $y)))
@@ -159,13 +176,14 @@
     )
   )
 
-  ;; Apply damage to entity; handles death, tile cleanup, kill tracking, and GAME_OVER.
+  ;; Apply damage to entity (attribution-aware); handles death, corpse loot, player kill count, and GAME_OVER.
   ;; Returns 1 if entity died, else 0.
-  (func $ecs_apply_damage (param $id i32) (param $dmg i32) (result i32)
+  (func $ecs_apply_damage_by (param $id i32) (param $dmg i32) (param $attacker_id i32) (result i32)
     (local $hp i32)
     (local $x i32)
     (local $y i32)
     (local $taddr i32)
+    (local $vis i32)
 
     (if (i32.eqz (call $ent_is_alive (local.get $id)))
       (then (return (i32.const 0)))
@@ -211,25 +229,42 @@
         (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
       )
       (else
-        ;; Keep dead hostile as a lootable corpse (EFLAG_CORPSE) instead of spawning a crate!
+        ;; Keep dead creature/raider as a lootable corpse (drops their equipped weapon or meat/hide!)
         (call $ent_set_flags
           (local.get $id)
           (i32.or (call $ent_flags (local.get $id)) (global.get $EFLAG_CORPSE))
         )
-        (i32.store (global.get $HDR_KILLS) (i32.add (i32.load (global.get $HDR_KILLS)) (i32.const 1)))
+        (if (i32.eq (local.get $attacker_id) (i32.load (global.get $HDR_PLAYER_ID)))
+          (then
+            (i32.store (global.get $HDR_KILLS) (i32.add (i32.load (global.get $HDR_KILLS)) (i32.const 1)))
+          )
+        )
         (call $items_populate_corpse_loot (local.get $id) (call $ent_kind (local.get $id)) (local.get $x) (local.get $y))
       )
     )
 
-    (call $push_event
-      (global.get $EVT_ENTITY_DIED)
-      (local.get $id)
-      (local.get $x) (local.get $y)
-      (local.get $x) (local.get $y)
-      (call $ent_kind (local.get $id))
-      (i32.const 0)
+    (local.set $vis (call $world_tile_vis (local.get $x) (local.get $y)))
+    (if (i32.or
+          (i32.eq (local.get $id) (i32.load (global.get $HDR_PLAYER_ID)))
+          (i32.or (i32.eq (local.get $vis) (global.get $VIS_VISIBLE))
+                  (i32.eq (local.get $attacker_id) (i32.load (global.get $HDR_PLAYER_ID)))))
+      (then
+        (call $push_event
+          (global.get $EVT_ENTITY_DIED)
+          (local.get $id)
+          (local.get $x) (local.get $y)
+          (local.get $x) (local.get $y)
+          (call $ent_kind (local.get $id))
+          (local.get $attacker_id)
+        )
+      )
     )
     (i32.const 1)
+  )
+
+  ;; Convenience wrapper for environmental damage (bleeding/starving).
+  (func $ecs_apply_damage (param $id i32) (param $dmg i32) (result i32)
+    (call $ecs_apply_damage_by (local.get $id) (local.get $dmg) (i32.const 0))
   )
 
   ;; Clear all NPCs & corpses (slots 2..MAX_ENTITIES-1) when streaming into a new open-world sector,
@@ -250,7 +285,32 @@
     (i32.store (global.get $HDR_ENTITY_COUNT) (i32.const 1))
   )
 
-  ;; Spawn hostiles for a sector (scales HP & damage gently with distance from Sector (0,0)).
+  ;; Assign a real weapon from data/items.json to a newly spawned Raider NPC.
+  (func $ecs_equip_raider (param $id i32) (param $weapon_def i32) (param $dmg_bonus i32)
+    (if (i32.le_s (local.get $id) (i32.const 1)) (then (return)))
+    (call $ent_set_weapon_def (local.get $id) (local.get $weapon_def))
+    ;; Calibrate melee bash / weapon damage cleanly (balanced so enemies feel dangerous yet fair)
+    (if (i32.eq (local.get $weapon_def) (i32.const 1)) ;; Scrap Knife
+      (then (i32.store16 (i32.add (global.get $ENT_ATK_DMG_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.add (i32.const 11) (local.get $dmg_bonus))))
+    )
+    (if (i32.eq (local.get $weapon_def) (i32.const 2)) ;; Rusty Pipe
+      (then (i32.store16 (i32.add (global.get $ENT_ATK_DMG_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.add (i32.const 14) (local.get $dmg_bonus))))
+    )
+    (if (i32.eq (local.get $weapon_def) (i32.const 10)) ;; Reinforced Spear
+      (then (i32.store16 (i32.add (global.get $ENT_ATK_DMG_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.add (i32.const 16) (local.get $dmg_bonus))))
+    )
+    (if (i32.eq (local.get $weapon_def) (i32.const 13)) ;; Iron Cleaver
+      (then (i32.store16 (i32.add (global.get $ENT_ATK_DMG_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.add (i32.const 19) (local.get $dmg_bonus))))
+    )
+    (if (i32.eq (local.get $weapon_def) (i32.const 3)) ;; Scrap Crossbow (ranged!)
+      (then (i32.store16 (i32.add (global.get $ENT_ATK_DMG_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.add (i32.const 13) (local.get $dmg_bonus))))
+    )
+    (if (i32.eq (local.get $weapon_def) (i32.const 11)) ;; Makeshift Rifle (ranged!)
+      (then (i32.store16 (i32.add (global.get $ENT_ATK_DMG_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.add (i32.const 18) (local.get $dmg_bonus))))
+    )
+  )
+
+  ;; Spawn armed Raiders, Hostile Wild Predators (Wolf/Boar/Bear), and Non-Hostile Wildlife (Deer/Hare/Bison).
   (func $ecs_spawn_sector_enemies (param $sx i32) (param $sy i32)
     (local $n i32)
     (local $tries i32)
@@ -271,34 +331,49 @@
     (local.set $hp_bonus (i32.mul (local.get $tier) (i32.const 8)))
     (local.set $dmg_bonus (i32.mul (local.get $tier) (i32.const 2)))
 
-    ;; Classic guaranteed ruin encounters in starting Sector (0, 0)
+    ;; Classic guaranteed ruin encounters & living wildlife near starting Sector (0, 0)
     (if (i32.and (i32.eqz (local.get $sx)) (i32.eqz (local.get $sy)))
       (then
-        (drop (call $ecs_spawn (i32.const 0) (i32.const 26) (i32.const 27) (global.get $KIND_SCAVENGER) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 45) (i32.const 90)  (i32.const 12)))
-        (drop (call $ecs_spawn (i32.const 0) (i32.const 39) (i32.const 28) (global.get $KIND_SCOUT)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 32) (i32.const 118) (i32.const 9)))
-        (drop (call $ecs_spawn (i32.const 0) (i32.const 30) (i32.const 38) (global.get $KIND_BRUTE)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 75) (i32.const 75)  (i32.const 18)))
+        ;; Armed Raiders in the three ruins (slot 2 = West Ruin Scavenger w/ Rusty Pipe)
+        (local.set $id (call $ecs_spawn (i32.const 0) (i32.const 26) (i32.const 27) (global.get $KIND_SCAVENGER) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 45) (i32.const 90)  (i32.const 14)))
+        (call $ecs_equip_raider (local.get $id) (i32.const 2) (i32.const 0)) ;; Rusty Pipe
+        (local.set $id (call $ecs_spawn (i32.const 0) (i32.const 39) (i32.const 28) (global.get $KIND_SCOUT)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 34) (i32.const 116) (i32.const 13)))
+        (call $ecs_equip_raider (local.get $id) (i32.const 3) (i32.const 0)) ;; Scrap Crossbow!
+        (local.set $id (call $ecs_spawn (i32.const 0) (i32.const 30) (i32.const 38) (global.get $KIND_BRUTE)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 75) (i32.const 75)  (i32.const 19)))
+        (call $ecs_equip_raider (local.get $id) (i32.const 13) (i32.const 0)) ;; Iron Cleaver!
+
+        ;; Peaceful grazing Forest Deer & Wild Hare visible near spawn meadow (non-hostile!)
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 36) (i32.const 35) (global.get $KIND_DEER)  (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 32) (i32.const 120) (i32.const 6)))
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 38) (i32.const 36) (global.get $KIND_DEER)  (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 32) (i32.const 120) (i32.const 6)))
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 29) (i32.const 34) (global.get $KIND_HARE)  (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 14) (i32.const 135) (i32.const 2)))
+        ;; Calm Wild Bison pair grazing south-east (defensive if provoked or attacked by predators!)
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 41) (i32.const 35) (global.get $KIND_BISON) (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 80) (i32.const 85)  (i32.const 16)))
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 43) (i32.const 36) (global.get $KIND_BISON) (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 80) (i32.const 85)  (i32.const 16)))
+
+        ;; Prowling Predators out in the wilderness fringes
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 45) (i32.const 31) (global.get $KIND_WOLF)  (global.get $FACTION_PREDATOR) (global.get $EFLAG_HOSTILE) (i32.const 40) (i32.const 124) (i32.const 11)))
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 19) (i32.const 34) (global.get $KIND_BOAR)  (global.get $FACTION_PREDATOR) (global.get $EFLAG_HOSTILE) (i32.const 62) (i32.const 95)  (i32.const 15)))
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 46) (i32.const 18) (global.get $KIND_BEAR)  (global.get $FACTION_PREDATOR) (global.get $EFLAG_HOSTILE) (i32.const 96) (i32.const 82)  (i32.const 21)))
       )
     )
 
-    ;; Scatter 15 roaming hostiles safely away from the player's entry tile
+    ;; 1. Scatter 9 armed roaming Raiders safely away from entry tile
     (local.set $n (i32.const 0))
     (local.set $tries (i32.const 0))
-    (block $done
-      (loop $lp
-        (br_if $done (i32.ge_s (local.get $n) (i32.const 15)))
-        (br_if $done (i32.ge_s (local.get $tries) (i32.const 400)))
+    (block $done_r
+      (loop $lp_r
+        (br_if $done_r (i32.ge_s (local.get $n) (i32.const 9)))
+        (br_if $done_r (i32.ge_s (local.get $tries) (i32.const 260)))
         (local.set $tries (i32.add (local.get $tries) (i32.const 1)))
 
         (local.set $ex (i32.add (i32.const 3) (i32.rem_u (call $rng_next) (i32.const 58))))
         (local.set $ey (i32.add (i32.const 3) (i32.rem_u (call $rng_next) (i32.const 58))))
         (local.set $dist
-          (i32.add
-            (call $abs_i32 (i32.sub (local.get $ex) (local.get $px)))
-            (call $abs_i32 (i32.sub (local.get $ey) (local.get $py)))
-          )
+          (i32.add (call $abs_i32 (i32.sub (local.get $ex) (local.get $px)))
+                   (call $abs_i32 (i32.sub (local.get $ey) (local.get $py))))
         )
 
-        (if (i32.and (i32.ge_s (local.get $dist) (i32.const 13)) (call $world_is_tile_free (local.get $ex) (local.get $ey)))
+        (if (i32.and (i32.ge_s (local.get $dist) (i32.const 14)) (call $world_is_tile_free (local.get $ex) (local.get $ey)))
           (then
             (local.set $roll (i32.rem_u (call $rng_next) (i32.const 10)))
             (if (i32.lt_u (local.get $roll) (i32.const 5))
@@ -306,18 +381,29 @@
                 (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
                   (global.get $KIND_SCAVENGER) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE)
                   (i32.add (i32.const 45) (local.get $hp_bonus)) (i32.const 90) (i32.add (i32.const 12) (local.get $dmg_bonus))))
+                (call $ecs_equip_raider (local.get $id)
+                  (select (i32.const 2) (select (i32.const 10) (i32.const 1) (i32.lt_u (i32.rem_u (call $rng_next) (i32.const 10)) (i32.const 3)))
+                          (i32.lt_u (i32.rem_u (call $rng_next) (i32.const 10)) (i32.const 6)))
+                  (local.get $dmg_bonus)
+                )
               )
               (else
                 (if (i32.lt_u (local.get $roll) (i32.const 8))
                   (then
                     (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
                       (global.get $KIND_SCOUT) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE)
-                      (i32.add (i32.const 32) (local.get $hp_bonus)) (i32.const 118) (i32.add (i32.const 9) (local.get $dmg_bonus))))
+                      (i32.add (i32.const 34) (local.get $hp_bonus)) (i32.const 116) (i32.add (i32.const 13) (local.get $dmg_bonus))))
+                    (call $ecs_equip_raider (local.get $id) (i32.const 3) (local.get $dmg_bonus)) ;; Scrap Crossbow
                   )
                   (else
                     (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
                       (global.get $KIND_BRUTE) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE)
-                      (i32.add (i32.const 75) (local.get $hp_bonus)) (i32.const 75) (i32.add (i32.const 18) (local.get $dmg_bonus))))
+                      (i32.add (i32.const 75) (local.get $hp_bonus)) (i32.const 75) (i32.add (i32.const 19) (local.get $dmg_bonus))))
+                    (call $ecs_equip_raider (local.get $id)
+                      (select (i32.const 11) (i32.const 13)
+                        (i32.and (i32.ge_s (local.get $tier) (i32.const 1)) (i32.lt_u (i32.rem_u (call $rng_next) (i32.const 10)) (i32.const 3))))
+                      (local.get $dmg_bonus)
+                    )
                   )
                 )
               )
@@ -327,7 +413,102 @@
             )
           )
         )
-        (br $lp)
+        (br $lp_r)
+      )
+    )
+
+    ;; 2. Scatter 7 Hostile Wild Predators (Timber Wolves, Feral Boars, Grizzly Bears)
+    (local.set $n (i32.const 0))
+    (local.set $tries (i32.const 0))
+    (block $done_p
+      (loop $lp_p
+        (br_if $done_p (i32.ge_s (local.get $n) (i32.const 7)))
+        (br_if $done_p (i32.ge_s (local.get $tries) (i32.const 200)))
+        (local.set $tries (i32.add (local.get $tries) (i32.const 1)))
+
+        (local.set $ex (i32.add (i32.const 3) (i32.rem_u (call $rng_next) (i32.const 58))))
+        (local.set $ey (i32.add (i32.const 3) (i32.rem_u (call $rng_next) (i32.const 58))))
+        (local.set $dist
+          (i32.add (call $abs_i32 (i32.sub (local.get $ex) (local.get $px)))
+                   (call $abs_i32 (i32.sub (local.get $ey) (local.get $py))))
+        )
+
+        (if (i32.and (i32.ge_s (local.get $dist) (i32.const 14)) (call $world_is_tile_free (local.get $ex) (local.get $ey)))
+          (then
+            (local.set $roll (i32.rem_u (call $rng_next) (i32.const 10)))
+            (if (i32.lt_u (local.get $roll) (i32.const 5))
+              (then
+                (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
+                  (global.get $KIND_WOLF) (global.get $FACTION_PREDATOR) (global.get $EFLAG_HOSTILE)
+                  (i32.add (i32.const 40) (local.get $hp_bonus)) (i32.const 124) (i32.add (i32.const 11) (local.get $dmg_bonus))))
+              )
+              (else
+                (if (i32.lt_u (local.get $roll) (i32.const 8))
+                  (then
+                    (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
+                      (global.get $KIND_BOAR) (global.get $FACTION_PREDATOR) (global.get $EFLAG_HOSTILE)
+                      (i32.add (i32.const 62) (local.get $hp_bonus)) (i32.const 95) (i32.add (i32.const 15) (local.get $dmg_bonus))))
+                  )
+                  (else
+                    (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
+                      (global.get $KIND_BEAR) (global.get $FACTION_PREDATOR) (global.get $EFLAG_HOSTILE)
+                      (i32.add (i32.const 96) (local.get $hp_bonus)) (i32.const 82) (i32.add (i32.const 21) (local.get $dmg_bonus))))
+                  )
+                )
+              )
+            )
+            (if (i32.gt_s (local.get $id) (i32.const 0))
+              (then (local.set $n (i32.add (local.get $n) (i32.const 1))))
+            )
+          )
+        )
+        (br $lp_p)
+      )
+    )
+
+    ;; 3. Scatter 10 Non-Hostile Wildlife Animals (Forest Deer, Wild Hares, Wild Bison)
+    (local.set $n (i32.const 0))
+    (local.set $tries (i32.const 0))
+    (block $done_w
+      (loop $lp_w
+        (br_if $done_w (i32.ge_s (local.get $n) (i32.const 10)))
+        (br_if $done_w (i32.ge_s (local.get $tries) (i32.const 220)))
+        (local.set $tries (i32.add (local.get $tries) (i32.const 1)))
+
+        (local.set $ex (i32.add (i32.const 3) (i32.rem_u (call $rng_next) (i32.const 58))))
+        (local.set $ey (i32.add (i32.const 3) (i32.rem_u (call $rng_next) (i32.const 58))))
+        (local.set $dist
+          (i32.add (call $abs_i32 (i32.sub (local.get $ex) (local.get $px)))
+                   (call $abs_i32 (i32.sub (local.get $ey) (local.get $py))))
+        )
+
+        (if (i32.and (i32.ge_s (local.get $dist) (i32.const 7)) (call $world_is_tile_free (local.get $ex) (local.get $ey)))
+          (then
+            (local.set $roll (i32.rem_u (call $rng_next) (i32.const 10)))
+            (if (i32.lt_u (local.get $roll) (i32.const 5))
+              (then
+                (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
+                  (global.get $KIND_DEER) (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 32) (i32.const 120) (i32.const 6)))
+              )
+              (else
+                (if (i32.lt_u (local.get $roll) (i32.const 8))
+                  (then
+                    (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
+                      (global.get $KIND_HARE) (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 14) (i32.const 135) (i32.const 2)))
+                  )
+                  (else
+                    (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
+                      (global.get $KIND_BISON) (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 80) (i32.const 85) (i32.const 16)))
+                  )
+                )
+              )
+            )
+            (if (i32.gt_s (local.get $id) (i32.const 0))
+              (then (local.set $n (i32.add (local.get $n) (i32.const 1))))
+            )
+          )
+        )
+        (br $lp_w)
       )
     )
   )

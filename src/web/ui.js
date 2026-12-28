@@ -5,6 +5,12 @@ const CORPSE_NAMES = {
   [LAYOUT.KIND_SCAVENGER]: "Scavenger Corpse",
   [LAYOUT.KIND_SCOUT]:     "Raider Scout Corpse",
   [LAYOUT.KIND_BRUTE]:     "Brute Corpse",
+  [LAYOUT.KIND_WOLF]:      "Timber Wolf Carcass",
+  [LAYOUT.KIND_BOAR]:      "Feral Boar Carcass",
+  [LAYOUT.KIND_BEAR]:      "Grizzly Bear Carcass",
+  [LAYOUT.KIND_DEER]:      "Forest Deer Carcass",
+  [LAYOUT.KIND_HARE]:      "Wild Hare Carcass",
+  [LAYOUT.KIND_BISON]:     "Wild Bison Carcass",
 };
 
 /**
@@ -25,6 +31,7 @@ export class DrawerUI {
     this.invOpen = false;
     this.craftOpen = false;
     this.skillsOpen = false;
+    this.proximityVisible = false;
 
     const delegate = (e) => {
       const btn = e.target.closest("button[data-action]");
@@ -58,13 +65,14 @@ export class DrawerUI {
     this.invOpen = false;
     this.craftOpen = false;
     this.skillsOpen = false;
+    this.proximityVisible = false;
     this._syncVisibility();
   }
 
   _syncVisibility() {
     this.dom.invPanel.classList.toggle("hidden", !this.invOpen);
     this.dom.craftPanel.classList.toggle("hidden", !this.craftOpen);
-    this.dom.craftPanel.classList.toggle("beside-inv", this.invOpen && this.craftOpen);
+    this.dom.craftPanel.classList.toggle("beside-inv", (this.invOpen || this.proximityVisible) && this.craftOpen);
     this.dom.skillsPanel.classList.toggle("hidden", !this.skillsOpen);
 
     this.dom.btnInv.classList.toggle("active-tab", this.invOpen);
@@ -98,8 +106,10 @@ export class DrawerUI {
     this.dom.btnSkills.classList.toggle("sp-ready", skillState.points > 0);
     this.dom.carryText.textContent = `${weight}/${cap}`;
 
-    // Always keep top-left Nearby Loot panel synced
+    // Always keep top-right Nearby Loot panel synced & shift Crafting left if both are shown
+    this.proximityVisible = totalNearby > 0;
     this._renderProximityPanel(corpses, nearbyGround, nearbyCorpseItems, totalNearby);
+    this.dom.craftPanel.classList.toggle("beside-inv", (this.invOpen || this.proximityVisible) && this.craftOpen);
 
     if (this.invOpen) {
       this._renderInventory(items, weight, cap, eqMelee, eqRanged, eqBp);

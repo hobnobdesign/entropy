@@ -128,6 +128,9 @@ export class WasmBridge {
       maxHp:     this.view.getInt16(LAYOUT.ENT_MAX_HP_BASE + id * 2, true),
       speed:     this.view.getInt16(LAYOUT.ENT_SPEED_BASE + id * 2, true),
       kind:      this.view.getUint8(LAYOUT.ENT_KIND_BASE + id),
+      faction:   this.view.getUint8(LAYOUT.ENT_FACTION_BASE + id),
+      aiState:   this.view.getUint8(LAYOUT.ENT_AI_STATE_BASE + id),
+      weaponDef: this.view.getInt16(LAYOUT.ENT_WEAPON_DEF_BASE + id * 2, true),
       renderIdx: this.view.getInt16(LAYOUT.ENT_RENDER_IDX_BASE + id * 2, true),
     };
   }

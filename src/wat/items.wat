@@ -506,19 +506,53 @@
     (call $items_recalc_stats)
   )
 
-  ;; Populate loot directly ON a fallen enemy's corpse (ILOC_CORPSE, owner = corpse_id) instead of dropping a crate!
+  ;; Populate loot directly ON a fallen corpse (ILOC_CORPSE, owner = corpse_id):
+  ;;   - Armed Raiders drop their ACTUAL equipped weapon + salvage!
+  ;;   - Animals drop Raw Meat (16) and Animal Hide (17)!
   (func $items_populate_corpse_loot (param $corpse_id i32) (param $kind i32) (param $x i32) (param $y i32)
     (local $roll i32)
     (local $def i32)
+    (local $wep i32)
     (if (i32.le_s (i32.load (global.get $HDR_ITEM_DEF_COUNT)) (i32.const 0))
       (then (return))
     )
+
+    ;; Animals (KIND_WOLF=4 .. KIND_BISON=9) drop Raw Meat & Animal Hide
+    (if (i32.ge_s (local.get $kind) (global.get $KIND_WOLF))
+      (then
+        (if (i32.eq (local.get $kind) (global.get $KIND_HARE))
+          (then
+            (drop (call $item_spawn (i32.const 16) (global.get $ILOC_CORPSE) (local.get $x) (local.get $y) (i32.const 1) (local.get $corpse_id)))
+            (return)
+          )
+        )
+        (if (i32.or (i32.eq (local.get $kind) (global.get $KIND_BEAR))
+                    (i32.eq (local.get $kind) (global.get $KIND_BISON)))
+          (then
+            (drop (call $item_spawn (i32.const 16) (global.get $ILOC_CORPSE) (local.get $x) (local.get $y) (i32.const 3) (local.get $corpse_id)))
+            (drop (call $item_spawn (i32.const 17) (global.get $ILOC_CORPSE) (local.get $x) (local.get $y) (i32.const 2) (local.get $corpse_id)))
+            (return)
+          )
+        )
+        ;; Wolf, Boar, Deer
+        (drop (call $item_spawn (i32.const 16) (global.get $ILOC_CORPSE) (local.get $x) (local.get $y) (i32.const 2) (local.get $corpse_id)))
+        (drop (call $item_spawn (i32.const 17) (global.get $ILOC_CORPSE) (local.get $x) (local.get $y) (i32.const 1) (local.get $corpse_id)))
+        (return)
+      )
+    )
+
+    ;; Humanoid Raider drops their ACTUAL equipped weapon!
+    (local.set $wep (call $ent_weapon_def (local.get $corpse_id)))
+    (if (i32.gt_s (local.get $wep) (i32.const 0))
+      (then
+        (drop (call $item_spawn (local.get $wep) (global.get $ILOC_CORPSE) (local.get $x) (local.get $y) (i32.const 1) (local.get $corpse_id)))
+      )
+    )
+
     (local.set $roll (i32.rem_u (call $rng_next) (i32.const 100)))
     (if (i32.eq (local.get $kind) (global.get $KIND_BRUTE))
       (then
-        (local.set $def (select (i32.const 13) (i32.const 2) (i32.lt_u (local.get $roll) (i32.const 50))))
-        (drop (call $item_spawn (local.get $def) (global.get $ILOC_CORPSE) (local.get $x) (local.get $y) (i32.const 1) (local.get $corpse_id)))
-        (drop (call $item_spawn (i32.const 5)    (global.get $ILOC_CORPSE) (local.get $x) (local.get $y) (i32.const 2) (local.get $corpse_id)))
+        (drop (call $item_spawn (i32.const 5) (global.get $ILOC_CORPSE) (local.get $x) (local.get $y) (i32.const 2) (local.get $corpse_id)))
       )
       (else
         (if (i32.eq (local.get $kind) (global.get $KIND_SCOUT))

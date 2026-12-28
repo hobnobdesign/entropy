@@ -165,9 +165,10 @@
             (if (i32.eq (local.get $vis) (global.get $VIS_VISIBLE))
               (then
                 (call $ent_set_seen (local.get $id) (i32.const 1))
-                (if (i32.and (local.get $emit_interrupts) (i32.eqz (local.get $was_seen)))
+                (if (i32.and (i32.and (local.get $emit_interrupts) (i32.eqz (local.get $was_seen)))
+                             (i32.ne (call $ent_faction (local.get $id)) (global.get $FACTION_WILDLIFE)))
                   (then
-                    ;; Newly spotted hostile! Cancel auto-walk and alert player!
+                    ;; Newly spotted hostile Raider or Predator! Cancel auto-walk and alert player!
                     (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (i32.const 0))
                     (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
                     (call $push_event

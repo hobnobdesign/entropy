@@ -94,5 +94,17 @@
     "reqCount2": 0,
     "toolTag": "SHARP",
     "desc": "Stitch 3x [CLOTH] using any [SHARP] tool (+100 carry cap)."
+  },
+  {
+    "id": 9,
+    "name": "Roasted Meat",
+    "outputDefId": 18,
+    "apCost": 90,
+    "reqTag1": "FOOD",
+    "reqCount1": 1,
+    "reqTag2": "WOOD",
+    "reqCount2": 1,
+    "toolTag": null,
+    "desc": "Sear 1x [FOOD] over 1x [WOOD] fuel (+65 Hunger, +22 HP)."
   }
 ]

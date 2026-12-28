@@ -223,5 +223,50 @@
     "maxStack": 15,
     "visModel": 0,
     "desc": "Prepared herbal trail mix (+42 Hunger, +12 HP, +25 Stamina)."
+  },
+  {
+    "id": 16,
+    "name": "Raw Meat",
+    "tags": ["FOOD", "CONSUMABLE"],
+    "weight": 4,
+    "damage": 0,
+    "range": 0,
+    "apCost": 75,
+    "heal": 4,
+    "hunger": 24,
+    "capBonus": 0,
+    "maxStack": 15,
+    "visModel": 0,
+    "desc": "Fresh game meat (+24 Hunger raw, or roast with [WOOD] for a hearty meal)."
+  },
+  {
+    "id": 17,
+    "name": "Animal Hide",
+    "tags": ["CLOTH"],
+    "weight": 5,
+    "damage": 0,
+    "range": 0,
+    "apCost": 0,
+    "heal": 0,
+    "hunger": 0,
+    "capBonus": 0,
+    "maxStack": 15,
+    "visModel": 0,
+    "desc": "Tough wilderness pelt usable as [CLOTH] for packs and wraps."
+  },
+  {
+    "id": 18,
+    "name": "Roasted Meat",
+    "tags": ["FOOD", "CONSUMABLE"],
+    "weight": 3,
+    "damage": 0,
+    "range": 0,
+    "apCost": 75,
+    "heal": 22,
+    "hunger": 65,
+    "capBonus": 0,
+    "maxStack": 15,
+    "visModel": 0,
+    "desc": "Fire-seared wilderness roast (+65 Hunger, +22 HP, +25 Stamina)."
   }
 ]

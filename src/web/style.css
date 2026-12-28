@@ -194,31 +194,45 @@ button.sp-ready    { background: rgba(181, 140, 255, 0.24); border-color: var(--
 .btn-good    { border-color: rgba(69, 216, 126, 0.55); color: #9effc4; }
 .btn-dim     { color: var(--muted); }
 
-/* TOP-LEFT Contextual Nearby Loot Panel — never collides with right-side Inventory/Crafting! */
-#proximity-panel {
-  top: 64px;
-  left: 12px;
-  width: 340px;
-  max-height: 330px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-color: rgba(247, 158, 51, 0.52);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.58);
-  z-index: 10;
-}
-.proximity-header { color: #ffd166 !important; border-bottom-color: rgba(247, 158, 51, 0.30) !important; }
-
-/* Independent Right-Side Inventory Panel */
-#inventory-panel {
+/* Unified Right-Side Dock: Nearby Loot on TOP, Inventory directly underneath — zero glance across screen! */
+#right-dock {
+  position: fixed;
   top: 64px;
   right: 12px;
   bottom: 44px;
   width: 372px;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  gap: 8px;
+  pointer-events: none;
   z-index: 10;
+}
+
+#right-dock > .panel {
+  position: static;
+  pointer-events: auto;
+  width: 100%;
+}
+
+/* Contextual Nearby Loot Panel — sits cleanly at the TOP of the right dock above Inventory! */
+#proximity-panel {
+  flex: 0 0 auto;
+  max-height: 38%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-color: rgba(247, 158, 51, 0.52);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.58);
+}
+.proximity-header { color: #ffd166 !important; border-bottom-color: rgba(247, 158, 51, 0.30) !important; }
+
+/* Independent Right-Side Inventory Panel — sits directly below Nearby Loot (or fills dock when no loot nearby) */
+#inventory-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 /* Independent Crafting Panel — sits cleanly beside Inventory when BOTH are open! */

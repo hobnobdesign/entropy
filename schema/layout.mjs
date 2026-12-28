@@ -102,6 +102,8 @@ const ENT_SEEN_BASE        = allocEcs(MAX_ENTITIES, 1);
 const ENT_LAST_PX_BASE     = allocEcs(MAX_ENTITIES, 2);
 const ENT_LAST_PY_BASE     = allocEcs(MAX_ENTITIES, 2);
 const ENT_RENDER_IDX_BASE  = allocEcs(MAX_ENTITIES, 2);
+const ENT_WEAPON_DEF_BASE  = allocEcs(MAX_ENTITIES, 2);
+const ENT_TARGET_ID_BASE   = allocEcs(MAX_ENTITIES, 2);
 
 // Sub-allocations inside SCRATCH for A* pathfinding
 const ASTAR_G_BASE      = ARENA_SCRATCH.base;
@@ -125,7 +127,7 @@ export const SCHEMA = {
   TOTAL_BYTES,
 
   ABI_MAGIC: 0x454E5452, // "ENTR"
-  ABI_VERSION: 6,
+  ABI_VERSION: 7,
 
   CHUNK_SIZE,
   WORLD_CHUNKS_X,
@@ -206,6 +208,8 @@ export const SCHEMA = {
   ENT_LAST_PX_BASE,
   ENT_LAST_PY_BASE,
   ENT_RENDER_IDX_BASE,
+  ENT_WEAPON_DEF_BASE,
+  ENT_TARGET_ID_BASE,
 
   // A* scratchpad sub-offsets
   ASTAR_G_BASE,
@@ -424,15 +428,25 @@ export const SCHEMA = {
   KIND_SCAVENGER: 1,
   KIND_SCOUT:     2,
   KIND_BRUTE:     3,
+  KIND_WOLF:      4,
+  KIND_BOAR:      5,
+  KIND_BEAR:      6,
+  KIND_DEER:      7,
+  KIND_HARE:      8,
+  KIND_BISON:     9,
 
   // Factions
-  FACTION_PLAYER:  0,
-  FACTION_HOSTILE: 1,
+  FACTION_PLAYER:   0,
+  FACTION_HOSTILE:  1, // Armed Raiders
+  FACTION_PREDATOR: 2, // Hostile wild animals (Wolves, Boars, Bears)
+  FACTION_WILDLIFE: 3, // Non-hostile animals (Deer, Hares, Bison)
 
-  // AI states
+  // AI instinct states
   AI_IDLE:   0,
   AI_PATROL: 1,
   AI_CHASE:  2,
+  AI_FLEE:   3,
+  AI_GRAZE:  4,
 
   // Vision, Hearing & Movement Costs
   PLAYER_VISION_RADIUS: 11,
@@ -516,16 +530,18 @@ export const SCHEMA = {
   EVT_SECTOR_CHANGED:    21, // x0=new_sector_x, y0=new_sector_y, x1=new_px, y1=new_py
 
   // Sprite IDs
-  SPRITE_TILE_DIAMOND: 0,
-  SPRITE_ACTOR_MARKER: 1,
-  SPRITE_CURSOR_RING:  2,
-  SPRITE_WALL_BLOCK:   3,
-  SPRITE_TREE:         4,
-  SPRITE_PATH_PIP:     5,
-  SPRITE_ENEMY_MARKER: 6,
-  SPRITE_LOOT_DROP:    7,
-  SPRITE_SOUND_PING:   8,
-  SPRITE_CORPSE:       9,
+  SPRITE_TILE_DIAMOND:     0,
+  SPRITE_ACTOR_MARKER:     1,
+  SPRITE_CURSOR_RING:      2,
+  SPRITE_WALL_BLOCK:       3,
+  SPRITE_TREE:             4,
+  SPRITE_PATH_PIP:         5,
+  SPRITE_ENEMY_MARKER:     6,
+  SPRITE_LOOT_DROP:        7,
+  SPRITE_SOUND_PING:       8,
+  SPRITE_CORPSE:           9,
+  SPRITE_ANIMAL_PREDATOR:  10,
+  SPRITE_ANIMAL_WILDLIFE:  11,
 };
 
 export const ARENAS = [

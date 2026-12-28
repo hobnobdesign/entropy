@@ -59,6 +59,20 @@ const KIND_NAMES = {
   [LAYOUT.KIND_SCAVENGER]: "Scavenger",
   [LAYOUT.KIND_SCOUT]:     "Raider Scout",
   [LAYOUT.KIND_BRUTE]:     "Brute",
+  [LAYOUT.KIND_WOLF]:      "Timber Wolf",
+  [LAYOUT.KIND_BOAR]:      "Feral Boar",
+  [LAYOUT.KIND_BEAR]:      "Grizzly Bear",
+  [LAYOUT.KIND_DEER]:      "Forest Deer",
+  [LAYOUT.KIND_HARE]:      "Wild Hare",
+  [LAYOUT.KIND_BISON]:     "Wild Bison",
+};
+
+const AI_STATE_NAMES = {
+  [LAYOUT.AI_IDLE]:   "Idle",
+  [LAYOUT.AI_PATROL]: "Roaming",
+  [LAYOUT.AI_CHASE]:  "Aggressive",
+  [LAYOUT.AI_FLEE]:   "Fleeing",
+  [LAYOUT.AI_GRAZE]:  "Grazing",
 };
 
 const TERRAIN_NAMES = {
@@ -363,8 +377,14 @@ async function boot() {
 
     if (hoverEntId > 1 || shootMode) {
       const ent = hoverEntId > 1 ? bridge.readEntity(hoverEntId) : null;
-      const name = ent ? (KIND_NAMES[ent.kind] || "Hostile") : "Tile";
-      const hpTag = ent ? ` (${ent.hp}/${ent.maxHp} HP)` : "";
+      const baseName = ent ? (KIND_NAMES[ent.kind] || "Creature") : "Tile";
+      const wepDef = ent && ent.weaponDef > 0 ? itemMap.get(ent.weaponDef) : null;
+      const wepTag = wepDef ? ` [${wepDef.name}]` : "";
+      const instTag = ent && ent.faction === LAYOUT.FACTION_WILDLIFE
+        ? ` · ${ent.kind === LAYOUT.KIND_BISON ? "Defensive" : "Peaceful"} (${AI_STATE_NAMES[ent.aiState] || "Grazing"})`
+        : (ent && ent.faction === LAYOUT.FACTION_PREDATOR ? ` · Predator (${AI_STATE_NAMES[ent.aiState] || "Prowling"})` : "");
+      const name = `${baseName}${wepTag}`;
+      const hpTag = ent ? ` (${ent.hp}/${ent.maxHp} HP${instTag})` : "";
 
       if (!shootMode && ent && dist <= 1) {
         const spend = Math.min(ap, meleeAp);
@@ -496,6 +516,12 @@ async function boot() {
       } else if (ev.type === LAYOUT.EVT_MELEE_ATTACK) {
         const isPlayer = ev.actorId === playerId;
         const hitChance = (ev.flags >>> 16) & 0xFFFF;
+        const targetId = ev.flags & 0xFFFF;
+        const hitPlayer = targetId === playerId;
+        const atkEnt = !isPlayer ? bridge.readEntity(ev.actorId) : null;
+        const tgtEnt = !hitPlayer && targetId > 1 ? bridge.readEntity(targetId) : null;
+        const atkName = isPlayer ? "You" : (atkEnt ? (KIND_NAMES[atkEnt.kind] || "Hostile") : "Hostile");
+        const tgtName = hitPlayer ? "you" : (tgtEnt ? (KIND_NAMES[tgtEnt.kind] || "target") : "target");
         activeTracers.push({
           x0: ev.x0, y0: ev.y0, x1: ev.x1, y1: ev.y1,
           r: isPlayer ? 0.55 : 1.0, g: isPlayer ? 0.96 : 0.30, b: isPlayer ? 1.0 : 0.25,
@@ -503,31 +529,49 @@ async function boot() {
         });
         if (ev.value > 0) {
           if (isPlayer) {
-            appendLog(tick, `Melee hit for ${ev.value} dmg (${hitChance}% hit)!`, "good");
+            appendLog(tick, `Melee hit ${tgtName} for ${ev.value} dmg (${hitChance}% hit)!`, "good");
             spawnPopup(ev.x1, ev.y1, `-${ev.value} (${hitChance}%)`, "dmg-enemy", 1.4);
-          } else {
-            appendLog(tick, `Hostile hits you for ${ev.value} dmg (${hitChance}% hit)!`, "combat");
+          } else if (hitPlayer) {
+            appendLog(tick, `${atkName} hits you for ${ev.value} dmg (${hitChance}% hit)!`, "combat");
             spawnPopup(ev.x1, ev.y1, `-${ev.value} (${hitChance}%)`, "dmg-player", 1.45);
             flashDamageVignette();
+          } else {
+            appendLog(tick, `${atkName} struck ${tgtName} for ${ev.value} dmg.`);
+            spawnPopup(ev.x1, ev.y1, `-${ev.value}`, "dmg-enemy", 1.15);
           }
         } else {
-          appendLog(tick, isPlayer ? `Melee strike missed (${hitChance}% hit)!` : `Hostile missed (${hitChance}% hit)!`);
-          spawnPopup(ev.x1, ev.y1, `MISS (${hitChance}%)`, "miss", 1.1);
+          if (isPlayer) appendLog(tick, `Melee strike missed ${tgtName} (${hitChance}% hit)!`);
+          else if (hitPlayer) appendLog(tick, `${atkName} missed you (${hitChance}% hit)!`);
+          spawnPopup(ev.x1, ev.y1, `MISS`, "miss", 1.0);
         }
       } else if (ev.type === LAYOUT.EVT_RANGED_SHOT) {
+        const isPlayer = ev.actorId === playerId;
         const hitChance = (ev.flags >>> 16) & 0xFFFF;
         const targetId = ev.flags & 0xFFFF;
+        const hitPlayer = targetId === playerId;
         const hitEntity = targetId > 0 && targetId !== 0xFFFF;
+        const atkEnt = !isPlayer ? bridge.readEntity(ev.actorId) : null;
+        const atkName = isPlayer ? "You" : (atkEnt ? (KIND_NAMES[atkEnt.kind] || "Raider") : "Raider");
         activeTracers.push({
           x0: ev.x0, y0: ev.y0, x1: ev.x1, y1: ev.y1,
-          r: 1.0, g: 0.88, b: 0.38, age: 0, dur: TRACER_DURATION_SEC,
+          r: isPlayer ? 1.0 : 1.0, g: isPlayer ? 0.88 : 0.34, b: isPlayer ? 0.38 : 0.24,
+          age: 0, dur: TRACER_DURATION_SEC,
         });
         if (hitEntity && ev.value > 0) {
-          appendLog(tick, `Ranged hit for ${ev.value} dmg (${hitChance}% hit)!`, "good");
-          spawnPopup(ev.x1, ev.y1, `-${ev.value} (${hitChance}%)`, "dmg-enemy", 1.4);
+          if (isPlayer) {
+            appendLog(tick, `Ranged hit for ${ev.value} dmg (${hitChance}% hit)!`, "good");
+            spawnPopup(ev.x1, ev.y1, `-${ev.value} (${hitChance}%)`, "dmg-enemy", 1.4);
+          } else if (hitPlayer) {
+            appendLog(tick, `${atkName} shot you for ${ev.value} dmg (${hitChance}% hit)!`, "combat");
+            spawnPopup(ev.x1, ev.y1, `-${ev.value} SHOT`, "dmg-player", 1.5);
+            flashDamageVignette();
+          } else {
+            appendLog(tick, `${atkName} shot a creature for ${ev.value} dmg.`);
+            spawnPopup(ev.x1, ev.y1, `-${ev.value}`, "dmg-enemy", 1.15);
+          }
         } else if (hitEntity) {
-          appendLog(tick, `Ranged shot missed (${hitChance}% hit)!`);
-          spawnPopup(ev.x1, ev.y1, `MISS (${hitChance}%)`, "miss", 1.1);
+          appendLog(tick, isPlayer ? `Ranged shot missed (${hitChance}% hit)!` : `${atkName}'s shot missed!`);
+          spawnPopup(ev.x1, ev.y1, `MISS`, "miss", 1.05);
         } else {
           appendLog(tick, `Fired shot at (${ev.x1}, ${ev.y1}).`);
         }

@@ -67,23 +67,24 @@
     </div>
   </header>
 
-  <!-- Contextual Nearby Loot Panel: TOP-LEFT directly below HUD bar! Auto-hides when clear -->
-  <aside id="proximity-panel" class="panel hidden">
-    <div class="drawer-header proximity-header">
-      <span id="proximity-title">Nearby Loot</span>
-      <button id="btn-take-all" class="btn-good" type="button">Take All [G]</button>
-    </div>
-    <div id="proximity-body" class="drawer-body"></div>
-  </aside>
+  <!-- Unified Right Dock: Nearby Loot sits directly ABOVE Inventory so you compare both in one glance! -->
+  <div id="right-dock">
+    <aside id="proximity-panel" class="panel hidden">
+      <div class="drawer-header proximity-header">
+        <span id="proximity-title">Nearby Loot</span>
+        <button id="btn-take-all" class="btn-good" type="button">Take All [G]</button>
+      </div>
+      <div id="proximity-body" class="drawer-body"></div>
+    </aside>
 
-  <!-- Independent Inventory Drawer (right side) -->
-  <aside id="inventory-panel" class="panel hidden">
-    <div class="drawer-header">
-      <span>Your Gear &amp; Inventory</span>
-      <button id="btn-inv-close" type="button">✕</button>
-    </div>
-    <div id="inventory-body" class="drawer-body"></div>
-  </aside>
+    <aside id="inventory-panel" class="panel hidden">
+      <div class="drawer-header">
+        <span>Your Gear &amp; Inventory</span>
+        <button id="btn-inv-close" type="button">✕</button>
+      </div>
+      <div id="inventory-body" class="drawer-body"></div>
+    </aside>
+  </div>
 
   <!-- Independent Crafting Drawer (can be open AT THE SAME TIME as Inventory!) -->
   <aside id="crafting-panel" class="panel hidden">

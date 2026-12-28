@@ -59,10 +59,10 @@ void main() {
     // 5: Grounded Path Step / Turn Boundary / Destination Marker (full tile diamond space)
     size = vec2(uIso.x * 1.85, uIso.y * 1.85);
   } else if (sprite > 5.5 && sprite < 6.5) {
-    // 6: Hostile Enemy + HP bar
+    // 6: Armed Hostile Raider + Visually Held Weapon + HP bar
     float hop = max(0.0, lz - 0.45) * uIso.z;
-    size = vec2(uIso.x * 1.05, uIso.y * 2.75);
-    offset = vec2(0.0, -uIso.y * 0.95 - hop);
+    size = vec2(uIso.x * 1.48, uIso.y * 2.85);
+    offset = vec2(0.0, -uIso.y * 0.96 - hop);
   } else if (sprite > 6.5 && sprite < 7.5) {
     // 7: Ground Loot Satchel/Crate
     size = vec2(uIso.x * 0.92, uIso.y * 1.20);
@@ -71,10 +71,24 @@ void main() {
     // 8: Behind-Wall Sound Ping Ring
     size = vec2(uIso.x * 1.45, uIso.y * 1.75);
     offset = vec2(0.0, -uIso.y * 0.35);
-  } else if (sprite > 8.5) {
-    // 9: Fallen Enemy Corpse
+  } else if (sprite > 8.5 && sprite < 9.5) {
+    // 9: Fallen Corpse / Carcass
     size = vec2(uIso.x * 1.35, uIso.y * 1.45);
     offset = vec2(0.0, -uIso.y * 0.05);
+  } else if (sprite > 9.5 && sprite < 10.5) {
+    // 10: Hostile Predator (0=Wolf, 1=Boar, 2=Grizzly Bear)
+    float hop = max(0.0, lz - 0.45) * uIso.z;
+    float sub = floor(aColorVis.a);
+    float scale = (sub > 1.5) ? 1.26 : ((sub > 0.5) ? 0.96 : 0.94);
+    size = vec2(uIso.x * 1.42 * scale, uIso.y * 2.25 * scale);
+    offset = vec2(0.0, -uIso.y * (0.58 * scale) - hop);
+  } else if (sprite > 10.5) {
+    // 11: Non-Hostile Wildlife (0=Deer, 1=Wild Hare, 2=Wild Bison)
+    float hop = max(0.0, lz - 0.45) * uIso.z;
+    float sub = floor(aColorVis.a);
+    float scale = (sub > 1.5) ? 1.28 : ((sub > 0.5) ? 0.64 : 1.05);
+    size = vec2(uIso.x * 1.40 * scale, uIso.y * 2.35 * scale);
+    offset = vec2(0.0, -uIso.y * (0.64 * scale) - hop);
   }
 
   vec2 worldPx = vec2(px, py) + offset + aQuad * size;
@@ -296,34 +310,84 @@ void main() {
     }
 
   } else if (vSprite < 6.5) {
-    // 6: SPRITE_ENEMY_MARKER
+    // 6: SPRITE_ENEMY_MARKER — Armed Raider + Held Weapon + Overhead HP Bar
     vec2 p = vLocal;
-    float hpRatio = clamp((vVis - 0.50) * 2.0, 0.0, 1.0);
-    vec2 hp = vec2(p.x * 1.9, (p.y + 0.42) * 2.8);
+    int gear = int(floor(vVis));
+    int meleeVis = gear & 7;
+    int rangedVis = (gear >> 3) & 7;
+    float hpRatio = clamp((fract(vVis) - 0.02) / 0.96, 0.0, 1.0);
+
+    vec2 bp = vec2(p.x * 1.48, p.y);
+    vec2 hp = vec2(bp.x * 1.90, (bp.y + 0.42) * 2.8);
     float head = dot(hp, hp);
-    float body = abs(p.x) * 1.32 + abs(p.y - 0.16) * 1.02;
+    float body = abs(bp.x) * 1.32 + abs(bp.y - 0.16) * 1.02;
+    bool inHead = (head < 0.28);
+    bool inBody = (body < 0.76 && bp.y > -0.26 && bp.y < 0.80);
+
+    bool inWepMetal = false;
+    bool inWepWood = false;
+    if (rangedVis > 0) {
+      if (rangedVis == 1) {
+        // Scrap Crossbow in enemy hands
+        float stock = sdSeg(p, vec2(0.16, 0.18), vec2(0.76, -0.02));
+        float bow   = sdSeg(p, vec2(0.46, -0.30), vec2(0.68, 0.28));
+        float bolt  = sdSeg(p, vec2(0.54, 0.04), vec2(0.86, -0.06));
+        inWepWood  = (stock < 0.075 || bow < 0.055);
+        inWepMetal = (bolt < 0.042);
+      } else {
+        // Makeshift Rifle in enemy hands
+        float stock  = sdSeg(p, vec2(0.12, 0.22), vec2(0.42, 0.10));
+        float barrel = sdSeg(p, vec2(0.36, 0.12), vec2(0.92, -0.14));
+        inWepWood  = (stock < 0.075);
+        inWepMetal = (barrel < 0.055);
+      }
+    } else if (meleeVis == 1) {
+      float grip  = sdSeg(p, vec2(0.22, 0.24), vec2(0.38, 0.16));
+      float blade = sdSeg(p, vec2(0.38, 0.16), vec2(0.68, -0.10));
+      inWepWood  = (grip < 0.055);
+      inWepMetal = (blade < 0.060);
+    } else if (meleeVis == 2) {
+      float pipe = sdSeg(p, vec2(0.20, 0.34), vec2(0.78, -0.30));
+      inWepWood  = (pipe < 0.070);
+      inWepMetal = (pipe < 0.038);
+    } else if (meleeVis == 3) {
+      float shaft = sdSeg(p, vec2(0.26, 0.74), vec2(0.64, -0.52));
+      float tip   = sdSeg(p, vec2(0.64, -0.52), vec2(0.76, -0.90));
+      inWepWood  = (shaft < 0.055);
+      inWepMetal = (tip < 0.075);
+    } else if (meleeVis == 4) {
+      float grip  = sdSeg(p, vec2(0.22, 0.26), vec2(0.40, 0.14));
+      float blade = sdSeg(p, vec2(0.42, 0.10), vec2(0.76, -0.22));
+      inWepWood  = (grip < 0.055);
+      inWepMetal = (blade < 0.115);
+    }
 
     if (uXray > 0.5) {
-      if (head >= 0.30 && !(body < 0.78 && p.y > -0.26 && p.y < 0.80)) discard;
-      col = mix(vec3(1.0, 0.28, 0.24), vec3(1.0, 0.75, 0.35), smoothstep(0.45, 0.78, body)) * scan;
+      if (!inHead && !inBody && !inWepMetal && !inWepWood) discard;
+      col = mix(vec3(1.0, 0.28, 0.24), vec3(1.0, 0.80, 0.42), (inWepMetal || inWepWood) ? 0.65 : smoothstep(0.45, 0.78, body)) * scan;
       alpha = 0.66;
-    } else if (p.y >= -0.96 && p.y <= -0.80 && abs(p.x) <= 0.68) {
-      bool border = (p.y < -0.93 || p.y > -0.83 || abs(p.x) > 0.63);
+    } else if (p.y >= -0.96 && p.y <= -0.80 && abs(p.x) <= 0.54) {
+      bool border = (p.y < -0.93 || p.y > -0.83 || abs(p.x) > 0.50);
       if (border) col = vec3(0.05, 0.05, 0.06);
       else {
-        float barX = (p.x + 0.63) / 1.26;
+        float barX = (p.x + 0.50) / 1.00;
         col = (barX <= hpRatio) ? mix(vec3(0.95, 0.22, 0.20), vec3(0.30, 0.92, 0.42), hpRatio) : vec3(0.18, 0.10, 0.12);
       }
     } else {
-      vec2 sp = vec2(p.x * 1.4, (p.y - 0.80) * 4.0);
-      if (dot(sp, sp) < 0.48) col = vec3(0.05, 0.03, 0.04);
-      else if (head < 0.28) {
-        if (abs(p.y + 0.42) < 0.05 && abs(p.x) < 0.18) col = vec3(1.0, 0.92, 0.45);
-        else col = vec3(0.24, 0.18, 0.20) * (1.1 - p.x * 0.3);
-      } else if (body < 0.76 && p.y > -0.26 && p.y < 0.80) {
-        float shade = 1.0 - p.x * 0.30 - p.y * 0.18;
+      vec2 sp = vec2(bp.x * 1.4, (bp.y - 0.80) * 4.0);
+      if (inWepMetal) {
+        col = (meleeVis == 2 && rangedVis == 0) ? vec3(0.76, 0.45, 0.32) : vec3(0.88, 0.94, 0.98);
+      } else if (inWepWood) {
+        col = (meleeVis == 2 && rangedVis == 0) ? vec3(0.56, 0.30, 0.20) : vec3(0.64, 0.43, 0.24);
+      } else if (inHead) {
+        if (abs(bp.y + 0.42) < 0.05 && abs(bp.x) < 0.18) col = vec3(1.0, 0.92, 0.45);
+        else col = vec3(0.24, 0.18, 0.20) * (1.1 - bp.x * 0.3);
+      } else if (inBody) {
+        float shade = 1.0 - bp.x * 0.30 - bp.y * 0.18;
         float rim = smoothstep(0.60, 0.76, body);
         col = mix(col * shade, vec3(1.0, 0.82, 0.70), rim * 0.22);
+      } else if (dot(sp, sp) < 0.48) {
+        col = vec3(0.05, 0.03, 0.04);
       } else discard;
     }
 
@@ -359,8 +423,8 @@ void main() {
     col = mix(vec3(1.0, 0.42, 0.18), vec3(1.0, 0.85, 0.42), core);
     alpha = clamp(fade, 0.25, 0.92);
 
-  } else {
-    // 9: SPRITE_CORPSE — fallen hostile body + pulsing golden glint while unlooted
+  } else if (vSprite < 9.5) {
+    // 9: SPRITE_CORPSE — fallen body/carcass + pulsing golden glint while unlooted
     vec2 p = vLocal;
     bool hasLoot = (vVis > 1.5);
     vec2 torso = vec2(p.x * 1.18, (p.y - 0.22) * 2.55);
@@ -383,6 +447,152 @@ void main() {
       col = applyFogTint(col, min(vVis, 1.0));
     } else {
       discard;
+    }
+
+  } else if (vSprite < 10.5) {
+    // 10: SPRITE_ANIMAL_PREDATOR — 0=Timber Wolf, 1=Feral Boar, 2=Grizzly Bear
+    vec2 p = vLocal;
+    int sub = int(floor(vVis));
+    float hpRatio = clamp((fract(vVis) - 0.02) / 0.96, 0.0, 1.0);
+
+    bool inBody = false;
+    bool inAccent = false;
+    bool inEye = false;
+    bool inLeg = false;
+
+    if (sub == 0) {
+      // Timber Wolf: sleek quadruped, pointed ears, bushy tail, glowing amber eye
+      float torso = sdSeg(p, vec2(-0.34, 0.14), vec2(0.28, 0.06));
+      float head  = length((p - vec2(0.46, -0.10)) * vec2(1.0, 1.35));
+      float snout = sdSeg(p, vec2(0.48, -0.08), vec2(0.72, -0.02));
+      float ear1  = sdSeg(p, vec2(0.38, -0.22), vec2(0.36, -0.44));
+      float ear2  = sdSeg(p, vec2(0.48, -0.22), vec2(0.50, -0.42));
+      float tail  = sdSeg(p, vec2(-0.42, 0.12), vec2(-0.78, -0.06));
+      float leg1  = sdSeg(p, vec2(-0.28, 0.22), vec2(-0.36, 0.68));
+      float leg2  = sdSeg(p, vec2(0.20, 0.16),  vec2(0.26, 0.68));
+      inBody   = (torso < 0.24 || head < 0.20 || snout < 0.10 || ear1 < 0.065 || ear2 < 0.065 || tail < 0.10);
+      inLeg    = (leg1 < 0.075 || leg2 < 0.075);
+      inEye    = (length(p - vec2(0.52, -0.13)) < 0.055);
+      inAccent = (tail < 0.065 && p.x < -0.56);
+    } else if (sub == 1) {
+      // Feral Boar: stout bristled body, low snout, curved ivory tusks
+      float torso = length((p - vec2(-0.04, 0.16)) * vec2(0.95, 1.45));
+      float head  = length((p - vec2(0.44, 0.14)) * vec2(1.15, 1.35));
+      float tusk  = sdSeg(p, vec2(0.56, 0.18), vec2(0.76, -0.04));
+      float crest = sdSeg(p, vec2(-0.30, -0.10), vec2(0.26, -0.16));
+      float leg1  = sdSeg(p, vec2(-0.28, 0.34), vec2(-0.32, 0.72));
+      float leg2  = sdSeg(p, vec2(0.22, 0.34),  vec2(0.28, 0.72));
+      inBody   = (torso < 0.44 || head < 0.26 || crest < 0.09);
+      inLeg    = (leg1 < 0.085 || leg2 < 0.085);
+      inAccent = (tusk < 0.065);
+      inEye    = (length(p - vec2(0.48, 0.06)) < 0.05);
+    } else {
+      // Grizzly Bear: massive hunched shoulders, broad head, round ears
+      float torso = length((p - vec2(-0.06, 0.10)) * vec2(0.88, 1.15));
+      float hump  = length((p - vec2(0.18, -0.10)) * vec2(1.15, 1.15));
+      float head  = length((p - vec2(0.48, -0.06)) * vec2(1.10, 1.20));
+      float ear1  = length(p - vec2(0.36, -0.32));
+      float ear2  = length(p - vec2(0.56, -0.30));
+      float leg1  = sdSeg(p, vec2(-0.36, 0.30), vec2(-0.40, 0.76));
+      float leg2  = sdSeg(p, vec2(0.24, 0.26),  vec2(0.30, 0.76));
+      inBody   = (torso < 0.48 || hump < 0.34 || head < 0.27 || ear1 < 0.10 || ear2 < 0.10);
+      inLeg    = (leg1 < 0.13 || leg2 < 0.13);
+      inAccent = (length((p - vec2(0.64, 0.02)) * vec2(1.4, 1.4)) < 0.14);
+      inEye    = (length(p - vec2(0.54, -0.10)) < 0.045);
+    }
+
+    if (uXray > 0.5) {
+      if (!inBody && !inLeg && !inAccent) discard;
+      col = vec3(1.0, 0.48, 0.22) * scan;
+      alpha = 0.65;
+    } else if (p.y >= -0.94 && p.y <= -0.78 && abs(p.x) <= 0.50) {
+      bool border = (p.y < -0.91 || p.y > -0.81 || abs(p.x) > 0.46);
+      if (border) col = vec3(0.05, 0.05, 0.06);
+      else {
+        float barX = (p.x + 0.46) / 0.92;
+        col = (barX <= hpRatio) ? mix(vec3(0.95, 0.30, 0.18), vec3(0.96, 0.68, 0.24), hpRatio) : vec3(0.18, 0.10, 0.12);
+      }
+    } else {
+      vec2 sp = vec2(p.x * 1.15, (p.y - 0.74) * 3.8);
+      if (inEye)         col = vec3(1.0, 0.85, 0.25);
+      else if (inAccent) col = (sub == 1) ? vec3(0.95, 0.92, 0.82) : (sub == 0 ? vec3(0.84, 0.86, 0.88) : vec3(0.54, 0.38, 0.25));
+      else if (inBody)   col = col * (1.06 - p.y * 0.32 - p.x * 0.12);
+      else if (inLeg)    col = col * 0.62;
+      else if (dot(sp, sp) < 0.48) col = vec3(0.05, 0.04, 0.04);
+      else discard;
+    }
+
+  } else {
+    // 11: SPRITE_ANIMAL_WILDLIFE — 0=Forest Deer, 1=Wild Hare, 2=Wild Bison
+    vec2 p = vLocal;
+    int sub = int(floor(vVis));
+    float hpRatio = clamp((fract(vVis) - 0.02) / 0.96, 0.0, 1.0);
+
+    bool inBody = false;
+    bool inAccent = false;
+    bool inLeg = false;
+    bool inEye = false;
+
+    if (sub == 0) {
+      // Forest Deer: graceful body, raised neck, branching antlers, white tail tuft
+      float torso  = sdSeg(p, vec2(-0.30, 0.16), vec2(0.24, 0.12));
+      float neck   = sdSeg(p, vec2(0.22, 0.10),  vec2(0.40, -0.30));
+      float head   = sdSeg(p, vec2(0.36, -0.32), vec2(0.56, -0.26));
+      float ant1   = sdSeg(p, vec2(0.36, -0.40), vec2(0.24, -0.76));
+      float ant2   = sdSeg(p, vec2(0.42, -0.40), vec2(0.56, -0.74));
+      float ant3   = sdSeg(p, vec2(0.30, -0.58), vec2(0.14, -0.66));
+      float leg1   = sdSeg(p, vec2(-0.26, 0.22), vec2(-0.32, 0.76));
+      float leg2   = sdSeg(p, vec2(0.18, 0.20),  vec2(0.24, 0.76));
+      float tail   = length(p - vec2(-0.46, 0.12));
+      inBody   = (torso < 0.21 || neck < 0.11 || head < 0.11);
+      inLeg    = (leg1 < 0.055 || leg2 < 0.055);
+      inAccent = (ant1 < 0.045 || ant2 < 0.045 || ant3 < 0.04 || tail < 0.11);
+      inEye    = (length(p - vec2(0.46, -0.33)) < 0.04);
+    } else if (sub == 1) {
+      // Wild Hare: compact nimble oval body, tall upright ears, fluffy white tail!
+      float torso = length((p - vec2(-0.04, 0.22)) * vec2(1.15, 1.35));
+      float head  = length((p - vec2(0.30, 0.02))  * vec2(1.30, 1.30));
+      float ear1  = sdSeg(p, vec2(0.22, -0.10), vec2(0.10, -0.64));
+      float ear2  = sdSeg(p, vec2(0.30, -0.10), vec2(0.28, -0.60));
+      float tail  = length(p - vec2(-0.44, 0.24));
+      inBody   = (torso < 0.38 || head < 0.22 || ear1 < 0.08 || ear2 < 0.075);
+      inAccent = (tail < 0.14);
+      inEye    = (length(p - vec2(0.36, -0.02)) < 0.045);
+    } else {
+      // Wild Bison: huge shaggy humped shoulders, low head, curved ivory horns
+      float torso = length((p - vec2(-0.08, 0.14)) * vec2(0.86, 1.20));
+      float hump  = length((p - vec2(0.18, -0.08)) * vec2(0.95, 1.05));
+      float head  = length((p - vec2(0.48, 0.10))  * vec2(1.10, 1.15));
+      float horn1 = sdSeg(p, vec2(0.44, -0.08), vec2(0.36, -0.38));
+      float horn2 = sdSeg(p, vec2(0.56, -0.08), vec2(0.70, -0.34));
+      float leg1  = sdSeg(p, vec2(-0.36, 0.34), vec2(-0.40, 0.78));
+      float leg2  = sdSeg(p, vec2(0.24, 0.32),  vec2(0.28, 0.78));
+      inBody   = (torso < 0.46 || hump < 0.38 || head < 0.26);
+      inLeg    = (leg1 < 0.11 || leg2 < 0.11);
+      inAccent = (horn1 < 0.055 || horn2 < 0.055);
+      inEye    = (length(p - vec2(0.54, 0.04)) < 0.045);
+    }
+
+    if (uXray > 0.5) {
+      if (!inBody && !inLeg && !inAccent) discard;
+      col = vec3(0.48, 0.92, 0.62) * scan;
+      alpha = 0.58;
+    } else if (hpRatio < 0.98 && p.y >= -0.94 && p.y <= -0.78 && abs(p.x) <= 0.46) {
+      // Show HP bar on wildlife only once wounded so calm herds look clean & natural!
+      bool border = (p.y < -0.91 || p.y > -0.81 || abs(p.x) > 0.42);
+      if (border) col = vec3(0.05, 0.05, 0.06);
+      else {
+        float barX = (p.x + 0.42) / 0.84;
+        col = (barX <= hpRatio) ? vec3(0.42, 0.88, 0.56) : vec3(0.16, 0.14, 0.12);
+      }
+    } else {
+      vec2 sp = vec2(p.x * 1.15, (p.y - 0.76) * 3.8);
+      if (inEye)         col = vec3(0.08, 0.07, 0.06);
+      else if (inAccent) col = (sub == 0 && p.x < -0.25) ? vec3(0.96, 0.96, 0.92) : (sub == 1 ? vec3(0.96, 0.95, 0.90) : vec3(0.86, 0.82, 0.72));
+      else if (inBody)   col = col * (1.08 - p.y * 0.28 - p.x * 0.10);
+      else if (inLeg)    col = col * 0.64;
+      else if (dot(sp, sp) < 0.45) col = vec3(0.04, 0.06, 0.04);
+      else discard;
     }
   }
 

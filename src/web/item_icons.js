@@ -31,6 +31,12 @@ const ICONS = {
   14: `<svg viewBox="0 0 28 28"><ellipse cx="14" cy="8" rx="8" ry="3" fill="#b7c6cf" stroke="#182026" stroke-width="1.4"/><path d="M6 8v12c0 1.7 3.6 3 8 3s8-1.3 8-3V8" fill="#6b8068" stroke="#182026" stroke-width="1.4"/><rect x="6" y="12" width="16" height="5" fill="#d99b43" opacity="0.88"/></svg>`,
   // 15: Trail Meal
   15: `<svg viewBox="0 0 28 28"><path d="M5 14h18c0 5.5-3.8 9-9 9s-9-3.5-9-9z" fill="#8f633a" stroke="#182026" stroke-width="1.5"/><circle cx="11" cy="12" r="3" fill="#4cd678"/><circle cx="16" cy="11" r="3.2" fill="#e8a142"/><circle cx="19" cy="13" r="2.2" fill="#e65353"/></svg>`,
+  // 16: Raw Meat
+  16: `<svg viewBox="0 0 28 28"><path d="M6 16c0-5 5-10 11-10 4 0 6 3 6 7 0 5-5 10-11 10-4 0-6-3-6-7z" fill="#c94444" stroke="#182026" stroke-width="1.5"/><ellipse cx="15" cy="13" rx="4.2" ry="2.6" transform="rotate(-25 15 13)" fill="#f0c8c0"/><circle cx="14.5" cy="13.5" r="1.4" fill="#c94444"/></svg>`,
+  // 17: Animal Hide
+  17: `<svg viewBox="0 0 28 28"><path d="M8 5l4 3h4l4-3 2 5-3 4 3 6-4 3-4-2-4 2-4-3 3-6-3-4 2-5z" fill="#9c6c42" stroke="#182026" stroke-width="1.5"/><path d="M10 11c2 2 6 2 8 0M11 17c2 1 4 1 6 0" stroke="#754c29" stroke-width="1.3" fill="none"/></svg>`,
+  // 18: Roasted Meat
+  18: `<svg viewBox="0 0 28 28"><path d="M5 17c0-5 5-10 11-10 4 0 6 3 6 7 0 5-5 10-11 10-4 0-6-3-6-7z" fill="#8f4522" stroke="#182026" stroke-width="1.5"/><path d="M10 12l5 5M13 10l5 5M8 15l5 5" stroke="#47200e" stroke-width="1.5" stroke-linecap="round"/><path d="M19 9l4-3" stroke="#eee6d5" stroke-width="2.6" stroke-linecap="round"/></svg>`,
 };
 
 const FALLBACK_ICON = `<svg viewBox="0 0 28 28"><rect x="5" y="5" width="18" height="18" rx="3" fill="#6b7f8c" stroke="#182026" stroke-width="1.5"/></svg>`;
