@@ -15,7 +15,27 @@ export const TAG_BITS = Object.freeze({
   TOOL:          LAYOUT.TAG_TOOL,
   HERB:          LAYOUT.TAG_HERB,
   FOOD:          LAYOUT.TAG_FOOD,
+  WATER_VESSEL:  LAYOUT.TAG_WATER_VESSEL,
+  WATER_DIRTY:   LAYOUT.TAG_WATER_DIRTY,
+  WATER_CLEAN:   LAYOUT.TAG_WATER_CLEAN,
+  PERISHABLE:    LAYOUT.TAG_PERISHABLE,
 });
+
+const RECIPE_FLAG_BITS = Object.freeze({
+  NEEDS_FIRE:  LAYOUT.RFLAG_NEEDS_FIRE,
+  PLACES_FIRE: LAYOUT.RFLAG_PLACES_FIRE,
+});
+
+function encodeRecipeFlags(flags) {
+  if (!Array.isArray(flags)) return 0;
+  let mask = 0;
+  for (const f of flags) {
+    const bit = RECIPE_FLAG_BITS[f];
+    if (bit === undefined) throw new Error(`Unknown recipe flag: ${f}`);
+    mask |= bit;
+  }
+  return mask;
+}
 
 export function encodeTagList(tags) {
   if (!Array.isArray(tags)) return 0;
@@ -68,6 +88,8 @@ export function packStaticDataToWasm(memoryBuffer, items, recipes) {
     view.setInt32(addr + LAYOUT.IDEF_OFF_AP_COST,   (item.apCost || 0) | 0, true);
     view.setInt32(addr + LAYOUT.IDEF_OFF_HEAL,      (item.heal || 0) | 0, true);
     view.setInt32(addr + LAYOUT.IDEF_OFF_HUNGER,    (item.hunger || 0) | 0, true);
+    view.setInt32(addr + LAYOUT.IDEF_OFF_THIRST,    (item.thirst || 0) | 0, true);
+    view.setInt32(addr + LAYOUT.IDEF_OFF_MAX_DUR,   (item.maxDur || 0) | 0, true);
     view.setInt32(addr + LAYOUT.IDEF_OFF_CAP_BONUS, (item.capBonus || 0) | 0, true);
     view.setInt32(addr + LAYOUT.IDEF_OFF_MAX_STACK, (item.maxStack || 1) | 0, true);
     view.setInt32(addr + LAYOUT.IDEF_OFF_VIS_MODEL, (item.visModel || 0) | 0, true);
@@ -88,6 +110,7 @@ export function packStaticDataToWasm(memoryBuffer, items, recipes) {
     view.setInt32(addr + LAYOUT.RDEF_OFF_REQ_TAG2,   encodeTag(rec.reqTag2), true);
     view.setInt32(addr + LAYOUT.RDEF_OFF_REQ_CNT2,   (rec.reqCount2 || 0) | 0, true);
     view.setInt32(addr + LAYOUT.RDEF_OFF_TOOL_TAG,   encodeTag(rec.toolTag), true);
+    view.setInt32(addr + LAYOUT.RDEF_OFF_FLAGS,      encodeRecipeFlags(rec.flags), true);
     recipeCount++;
   }
 

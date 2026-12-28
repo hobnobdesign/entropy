@@ -14,8 +14,8 @@ const dom = {
   hpFill:          document.getElementById("hp-bar-fill"),
   hungerText:      document.getElementById("stat-hunger"),
   hungerFill:      document.getElementById("hunger-bar-fill"),
-  staminaText:     document.getElementById("stat-stamina"),
-  staminaFill:     document.getElementById("stamina-bar-fill"),
+  thirstText:      document.getElementById("stat-thirst"),
+  thirstFill:      document.getElementById("thirst-bar-fill"),
   turn:            document.getElementById("stat-turn"),
   apText:          document.getElementById("stat-ap"),
   apFill:          document.getElementById("ap-bar-fill"),
@@ -24,6 +24,7 @@ const dom = {
   kills:           document.getElementById("stat-kills"),
   path:            document.getElementById("stat-path"),
   cursorBadge:     document.getElementById("cursor-badge"),
+  itemTooltip:     document.getElementById("item-tooltip"),
   gameoverBanner:  document.getElementById("gameover-banner"),
   gameoverSummary: document.getElementById("gameover-summary"),
   logList:         document.getElementById("log-list"),
@@ -41,6 +42,7 @@ const dom = {
   proximityTitle:  document.getElementById("proximity-title"),
   proximityBody:   document.getElementById("proximity-body"),
   btnTakeAll:      document.getElementById("btn-take-all"),
+  btnWater:        document.getElementById("btn-water"),
   btnPickup:       document.getElementById("btn-pickup"),
   btnInv:          document.getElementById("btn-inv"),
   btnCraft:        document.getElementById("btn-craft"),
@@ -187,6 +189,7 @@ async function boot() {
     else if (action === "drop") bridge.queueCommand(LAYOUT.CMD_DROP_ITEM, id);
     else if (action === "equip") bridge.queueCommand(LAYOUT.CMD_EQUIP_ITEM, id);
     else if (action === "use") bridge.queueCommand(LAYOUT.CMD_USE_ITEM, id);
+    else if (action === "repair") bridge.queueCommand(LAYOUT.CMD_REPAIR_ITEM, id);
     else if (action === "stash") bridge.queueCommand(LAYOUT.CMD_STASH_ITEM, id);
     else if (action === "craft") bridge.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, id);
     else if (action === "unlock_perk") bridge.queueCommand(LAYOUT.CMD_UNLOCK_PERK, id);
@@ -219,7 +222,7 @@ async function boot() {
     playerVis.y = py;
     renderer.centerOnTile(px, py);
 
-    appendLog(0, "Phase 4 online: Survival Vitals, Skills (K, +1 starter point!), Infinite Sectors, & Save/Load (F5/F9).");
+    appendLog(0, "Explore Homes, Bandit Stores & Farmsteads. Craft a Water Vessel + Campfire to purify pond water!");
     syncDirtyState();
   }
 
@@ -423,7 +426,10 @@ async function boot() {
     }
 
     const terrainLabel = terrainId >= 0 ? (TERRAIN_NAMES[terrainId] || "") : "";
-    const terrainSuffix = terrainLabel && tileCost > 0 ? ` · ${terrainLabel} (${tileCost} AP)` : (terrainLabel ? ` · ${terrainLabel}` : "");
+    const elevId = bridge.readHdr(LAYOUT.HDR_HOVER_ELEV);
+    const elevNames = ["Valley", "Plains", "Hill", "Ridge"];
+    const elevTag = elevId >= 0 && elevId <= 3 && elevId !== 1 ? ` · ${elevNames[elevId]}` : "";
+    const terrainSuffix = terrainLabel && tileCost > 0 ? ` · ${terrainLabel}${elevTag} (${tileCost} AP)` : (terrainLabel ? ` · ${terrainLabel}${elevTag}` : "");
 
     if (lastPreview.reachable && lastPreview.len > 0 && maxAp > 0) {
       const spend = Math.min(ap, lastPreview.totalCost);
@@ -447,7 +453,29 @@ async function boot() {
         }
         return;
       }
-      dom.path.textContent = terrainLabel ? `Blocked (${terrainLabel})` : "Unseen";
+      if (wallId === LAYOUT.WALL_CAMPFIRE) {
+        const msg = "Lit Campfire · Stand nearby to Purify Water & Roast Meat";
+        dom.path.textContent = msg;
+        dom.path.className = "multi";
+        if (mouseOnCanvas) {
+          dom.cursorBadge.textContent = msg;
+          dom.cursorBadge.className = "cursor-badge multi";
+        }
+        return;
+      }
+      if (terrainId === LAYOUT.TERRAIN_WATER) {
+        const msg = dist <= 1
+          ? "Pond Water · Click with empty Water Vessel to fill (50 AP)"
+          : "Pond Water · Walk adjacent with a Water Vessel to collect";
+        dom.path.textContent = msg;
+        dom.path.className = "ok";
+        if (mouseOnCanvas) {
+          dom.cursorBadge.textContent = msg;
+          dom.cursorBadge.className = "cursor-badge ok";
+        }
+        return;
+      }
+      dom.path.textContent = terrainLabel ? `Blocked (${terrainLabel}${elevTag})` : "Unseen";
       dom.path.className = "blocked";
       if (mouseOnCanvas) {
         dom.cursorBadge.textContent = terrainLabel ? `Blocked · ${terrainLabel}` : "Blocked";
@@ -576,9 +604,28 @@ async function boot() {
           appendLog(tick, `Fired shot at (${ev.x1}, ${ev.y1}).`);
         }
       } else if (ev.type === LAYOUT.EVT_BLEED_TICK) {
-        appendLog(tick, `Wound/starvation deals ${ev.value} damage! Use a Bandage or eat food.`, "combat");
-        spawnPopup(ev.x0, ev.y0, `-${ev.value} BLEED`, "dmg-player", 1.25);
+        const cause = ev.flags === 1 ? "Bleeding" : ev.flags === 2 ? "Dehydration" : "Starvation";
+        appendLog(tick, `${cause} deals ${ev.value} damage!`, "combat");
+        spawnPopup(ev.x0, ev.y0, `-${ev.value} ${cause.toUpperCase()}`, "dmg-player", 1.25);
         flashDamageVignette();
+      } else if (ev.type === LAYOUT.EVT_WATER_COLLECTED) {
+        appendLog(tick, "Collected Dirty Pond Water! Build a Campfire to purify it safely.", "good");
+        spawnPopup(ev.x0, ev.y0, "+Dirty Water", "loot", 1.3);
+      } else if (ev.type === LAYOUT.EVT_CAMPFIRE_LIT) {
+        appendLog(tick, `Lit a Campfire at (${ev.x0}, ${ev.y0})! Stand nearby to Purify Water & Roast Meat.`, "good");
+        spawnPopup(ev.x0, ev.y0, "CAMPFIRE LIT!", "levelup", 1.45);
+      } else if (ev.type === LAYOUT.EVT_ITEM_BROKEN) {
+        const def = itemMap.get(ev.value);
+        appendLog(tick, `Your ${def ? def.name : "weapon"} BROKE from wear!`, "combat");
+        spawnPopup(ev.x0, ev.y0, "WEAPON BROKE!", "alert", 1.5);
+      } else if (ev.type === LAYOUT.EVT_ITEM_SPOILED) {
+        const def = itemMap.get(ev.value);
+        appendLog(tick, `${def ? def.name : "Perishable food"} spoiled and was discarded.`, "warn");
+        spawnPopup(ev.x0, ev.y0, "FOOD SPOILED", "alert", 1.3);
+      } else if (ev.type === LAYOUT.EVT_ITEM_REPAIRED) {
+        const def = itemMap.get(ev.value);
+        appendLog(tick, `Repaired ${def ? def.name : "weapon"} (Durability: ${ev.flags}).`, "good");
+        spawnPopup(ev.x0, ev.y0, "REPAIRED!", "heal", 1.3);
       } else if (ev.type === LAYOUT.EVT_ENTITY_DIED) {
         entityTweens.delete(ev.actorId);
         if (ev.actorId === playerId) {
@@ -605,14 +652,17 @@ async function boot() {
         appendLog(tick, `Equipped ${def ? def.name : "gear"}.`);
       } else if (ev.type === LAYOUT.EVT_HEAL) {
         const hungerAdd = (ev.flags >>> 16) & 0xFFFF;
+        const thirstAdd = (ev.flags >>> 8) & 0xFF;
         const curedBleed = (ev.flags & 1) !== 0;
         const parts = [];
         if (ev.value > 0) parts.push(`+${ev.value} HP`);
+        if (ev.value < 0) parts.push(`${ev.value} HP (Dirty!)`);
         if (hungerAdd > 0) parts.push(`+${hungerAdd}% Food`);
+        if (thirstAdd > 0) parts.push(`+${thirstAdd}% Water`);
         if (curedBleed) parts.push("Bleed Stopped");
         const label = parts.join(" · ") || "Restored";
-        appendLog(tick, `Consumed item (${label}).`, "good");
-        spawnPopup(ev.x0, ev.y0, label, "heal", 1.35);
+        appendLog(tick, `Consumed item (${label}).`, ev.value < 0 ? "warn" : "good");
+        spawnPopup(ev.x0, ev.y0, label, ev.value < 0 ? "dmg-player" : "heal", 1.35);
       } else if (ev.type === LAYOUT.EVT_CRAFTED) {
         const def = itemMap.get(ev.value);
         const name = def ? def.name : "Item";
@@ -681,7 +731,7 @@ async function boot() {
       const hp = bridge.readHdr(LAYOUT.HDR_PLAYER_HP);
       const maxHp = bridge.readHdr(LAYOUT.HDR_PLAYER_MAX_HP);
       const hunger = bridge.readHdr(LAYOUT.HDR_PLAYER_HUNGER);
-      const stam = bridge.readHdr(LAYOUT.HDR_PLAYER_STAMINA);
+      const thirst = bridge.readHdr(LAYOUT.HDR_PLAYER_THIRST);
       const bleed = bridge.readHdr(LAYOUT.HDR_PLAYER_BLEED);
       const ap = bridge.readHdr(LAYOUT.HDR_PLAYER_AP);
       const maxAp = bridge.readHdr(LAYOUT.HDR_PLAYER_MAX_AP);
@@ -694,8 +744,8 @@ async function boot() {
       dom.hpFill.style.width = `${Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100))}%`;
       dom.hungerText.textContent = `${Math.round(hunger / 10)}%`;
       dom.hungerFill.style.width = `${Math.max(0, Math.min(100, hunger / 10))}%`;
-      dom.staminaText.textContent = `${Math.round(stam / 10)}%`;
-      dom.staminaFill.style.width = `${Math.max(0, Math.min(100, stam / 10))}%`;
+      dom.thirstText.textContent = `${Math.round(thirst / 10)}%`;
+      dom.thirstFill.style.width = `${Math.max(0, Math.min(100, thirst / 10))}%`;
       dom.turn.textContent = String(bridge.readHdr(LAYOUT.HDR_TURN_NUMBER));
       dom.apText.textContent = `${ap}/${maxAp}`;
       dom.apFill.style.width = `${Math.max(0, Math.min(100, (ap / Math.max(1, maxAp)) * 100))}%`;
@@ -836,6 +886,11 @@ async function boot() {
     { passive: false }
   );
 
+  dom.btnWater.addEventListener("click", () => {
+    bridge.queueCommand(LAYOUT.CMD_COLLECT_WATER, -1, -1);
+    bridge.step();
+    handleEvents();
+  });
   dom.btnPickup.addEventListener("click", dispatchQuickPickup);
   dom.btnInv.addEventListener("click", () => { drawerUI.toggleInventory(); drawerUI.render(bridge); });
   dom.btnInvClose.addEventListener("click", () => { drawerUI.invOpen = false; drawerUI._syncVisibility(); });
@@ -885,7 +940,8 @@ async function boot() {
 
       tw.curX = tw.fromX + (tw.toX - tw.fromX) * ease;
       tw.curY = tw.fromY + (tw.toY - tw.fromY) * ease;
-      tw.curZ = 0.45 + Math.sin(tw.t * Math.PI) * 0.24;
+      const baseElev = bridge.exports.world_tile_elev(Math.round(tw.curX), Math.round(tw.curY));
+      tw.curZ = baseElev + 0.45 + Math.sin(tw.t * Math.PI) * 0.24;
 
       if (isPlayer) {
         playerVis.x = tw.curX;
@@ -896,7 +952,7 @@ async function boot() {
       if (tw.t >= 1) {
         tw.curX = tw.toX;
         tw.curY = tw.toY;
-        tw.curZ = 0.45;
+        tw.curZ = bridge.exports.world_tile_elev(tw.toX, tw.toY) + 0.45;
         applyActiveTweensToGpu();
         entityTweens.delete(id);
         if (isPlayer) {

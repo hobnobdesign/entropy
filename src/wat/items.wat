@@ -28,6 +28,12 @@
   (func $idef_hunger (param $def_id i32) (result i32)
     (i32.load (i32.add (call $idef_addr (local.get $def_id)) (global.get $IDEF_OFF_HUNGER)))
   )
+  (func $idef_thirst (param $def_id i32) (result i32)
+    (i32.load (i32.add (call $idef_addr (local.get $def_id)) (global.get $IDEF_OFF_THIRST)))
+  )
+  (func $idef_max_dur (param $def_id i32) (result i32)
+    (i32.load (i32.add (call $idef_addr (local.get $def_id)) (global.get $IDEF_OFF_MAX_DUR)))
+  )
   (func $idef_cap_bonus (param $def_id i32) (result i32)
     (i32.load (i32.add (call $idef_addr (local.get $def_id)) (global.get $IDEF_OFF_CAP_BONUS)))
   )
@@ -62,6 +68,12 @@
   )
   (func $item_qty (param $id i32) (result i32)
     (i32.load16_s (i32.add (call $item_addr (local.get $id)) (global.get $ITEM_OFF_QTY)))
+  )
+  (func $item_dur (param $id i32) (result i32)
+    (i32.load16_s (i32.add (call $item_addr (local.get $id)) (global.get $ITEM_OFF_DUR)))
+  )
+  (func $item_max_dur (param $id i32) (result i32)
+    (i32.load16_s (i32.add (call $item_addr (local.get $id)) (global.get $ITEM_OFF_MAX_DUR)))
   )
   (func $item_owner (param $id i32) (result i32)
     (i32.load16_s (i32.add (call $item_addr (local.get $id)) (global.get $ITEM_OFF_OWNER)))
@@ -217,8 +229,8 @@
     (i32.store8  (i32.add (local.get $addr) (global.get $ITEM_OFF_FLAGS))   (i32.const 0))
     (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_X))       (local.get $x))
     (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_Y))       (local.get $y))
-    (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_DUR))     (i32.const 100))
-    (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_MAX_DUR)) (i32.const 100))
+    (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_DUR))     (call $idef_max_dur (local.get $def_id)))
+    (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_MAX_DUR)) (call $idef_max_dur (local.get $def_id)))
     (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_QTY))     (call $max_i32 (i32.const 1) (local.get $qty)))
     (i32.store16 (i32.add (local.get $addr) (global.get $ITEM_OFF_OWNER))   (local.get $owner))
 
@@ -412,72 +424,219 @@
     )
   )
 
-  ;; Spawn procedural salvage loot across the current sector (including Canned Rations & Wild Herbs!).
+  ;; Reduce durability on a weapon item; breaks & unequips cleanly if dur hits 0!
+  (func $items_wear_weapon (param $id i32) (param $amt i32)
+    (local $max_d i32)
+    (local $dur i32)
+    (local $def_id i32)
+    (local $loc i32)
+    (if (i32.or (i32.le_s (local.get $id) (i32.const 0)) (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
+      (then (return))
+    )
+    (local.set $max_d (call $item_max_dur (local.get $id)))
+    (if (i32.le_s (local.get $max_d) (i32.const 0))
+      (then (return))
+    )
+    (local.set $dur (i32.sub (call $item_dur (local.get $id)) (local.get $amt)))
+    (if (i32.gt_s (local.get $dur) (i32.const 0))
+      (then
+        (i32.store16 (i32.add (call $item_addr (local.get $id)) (global.get $ITEM_OFF_DUR)) (local.get $dur))
+        (call $set_dirty (global.get $DIRTY_INVENTORY))
+        (return)
+      )
+    )
+    ;; Weapon broke!
+    (local.set $def_id (call $item_def_id (local.get $id)))
+    (local.set $loc (call $item_loc (local.get $id)))
+    (if (i32.eq (local.get $loc) (global.get $ILOC_EQUIP_MELEE))
+      (then (i32.store (global.get $HDR_EQ_MELEE_ITEM) (i32.const -1)))
+    )
+    (if (i32.eq (local.get $loc) (global.get $ILOC_EQUIP_RANGED))
+      (then (i32.store (global.get $HDR_EQ_RANGED_ITEM) (i32.const -1)))
+    )
+    (call $item_free (local.get $id))
+    (call $items_recalc_stats)
+    (call $push_event
+      (global.get $EVT_ITEM_BROKEN) (i32.load (global.get $HDR_PLAYER_ID))
+      (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
+      (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
+      (local.get $def_id) (i32.const 0)
+    )
+    (call $set_dirty (i32.or (global.get $DIRTY_INVENTORY) (i32.or (global.get $DIRTY_RENDER) (global.get $DIRTY_LOG))))
+  )
+
+  ;; Tick freshness on all carried perishable foods (`TAG_PERISHABLE`); spoils & removes at dur <= 0!
+  (func $items_tick_perishables (param $delta i32)
+    (local $id i32)
+    (local $def_id i32)
+    (local $dur i32)
+    (local $changed i32)
+
+    (if (i32.le_s (local.get $delta) (i32.const 0)) (then (return)))
+    (local.set $changed (i32.const 0))
+    (local.set $id (i32.const 1))
+    (block $done
+      (loop $lp
+        (br_if $done (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
+        (if (call $item_is_carried (local.get $id))
+          (then
+            (local.set $def_id (call $item_def_id (local.get $id)))
+            (if (i32.and
+                  (i32.ne (i32.and (call $idef_tags (local.get $def_id)) (global.get $TAG_PERISHABLE)) (i32.const 0))
+                  (i32.gt_s (call $item_max_dur (local.get $id)) (i32.const 0)))
+              (then
+                (local.set $dur (i32.sub (call $item_dur (local.get $id)) (local.get $delta)))
+                (if (i32.le_s (local.get $dur) (i32.const 0))
+                  (then
+                    (call $item_free (local.get $id))
+                    (call $push_event
+                      (global.get $EVT_ITEM_SPOILED) (i32.load (global.get $HDR_PLAYER_ID))
+                      (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
+                      (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
+                      (local.get $def_id) (i32.const 0)
+                    )
+                    (local.set $changed (i32.const 1))
+                  )
+                  (else
+                    (i32.store16 (i32.add (call $item_addr (local.get $id)) (global.get $ITEM_OFF_DUR)) (local.get $dur))
+                  )
+                )
+              )
+            )
+          )
+        )
+        (local.set $id (i32.add (local.get $id) (i32.const 1)))
+        (br $lp)
+      )
+    )
+    (if (local.get $changed)
+      (then
+        (call $items_recalc_stats)
+        (call $set_dirty (i32.or (global.get $DIRTY_INVENTORY) (global.get $DIRTY_LOG)))
+      )
+    )
+  )
+
+  ;; Spawn contextual interior loot inside a stamped building based on its real-world purpose:
+  ;;   poi_type 0 = Village Home (cloth, bandages, vessel)
+  ;;   poi_type 1 = General Store (canned rations, clean water, bandages, scrap metal)
+  ;;   poi_type 2 = Isolated Farmstead (wood, rusty pipe, raw meat, animal hide)
+  ;;   poi_type 3 = Roadside Workshop (scrap metal, crossbow, backpack)
+  (func $items_spawn_poi_loot (param $x0 i32) (param $y0 i32) (param $w i32) (param $h i32) (param $poi_type i32)
+    (local $ix i32)
+    (local $iy i32)
+    (local.set $ix (i32.add (local.get $x0) (i32.const 2)))
+    (local.set $iy (i32.add (local.get $y0) (i32.const 2)))
+
+    (if (i32.eqz (local.get $poi_type))
+      (then
+        (drop (call $item_spawn (i32.const 6)  (global.get $ILOC_GROUND) (local.get $ix) (local.get $iy) (i32.const 2) (i32.const 0))) ;; Cloth Rags x2
+        (drop (call $item_spawn (i32.const 7)  (global.get $ILOC_GROUND) (i32.add (local.get $ix) (i32.const 2)) (local.get $iy) (i32.const 1) (i32.const 0))) ;; Clean Bandage
+        (drop (call $item_spawn (i32.const 19) (global.get $ILOC_GROUND) (local.get $ix) (i32.add (local.get $iy) (i32.const 1)) (i32.const 1) (i32.const 0))) ;; Water Vessel
+        (return)
+      )
+    )
+    (if (i32.eq (local.get $poi_type) (i32.const 1))
+      (then
+        (drop (call $item_spawn (i32.const 14) (global.get $ILOC_GROUND) (local.get $ix) (local.get $iy) (i32.const 2) (i32.const 0))) ;; Canned Rations x2
+        (drop (call $item_spawn (i32.const 21) (global.get $ILOC_GROUND) (i32.add (local.get $ix) (i32.const 2)) (local.get $iy) (i32.const 1) (i32.const 0))) ;; Clean Water
+        (drop (call $item_spawn (i32.const 5)  (global.get $ILOC_GROUND) (i32.add (local.get $ix) (i32.const 3)) (i32.add (local.get $iy) (i32.const 1)) (i32.const 2) (i32.const 0))) ;; Scrap Metal x2
+        (drop (call $item_spawn (i32.const 8)  (global.get $ILOC_GROUND) (local.get $ix) (i32.add (local.get $iy) (i32.const 2)) (i32.const 1) (i32.const 0))) ;; Herbal Salve
+        (return)
+      )
+    )
+    (if (i32.eq (local.get $poi_type) (i32.const 2))
+      (then
+        (drop (call $item_spawn (i32.const 2)  (global.get $ILOC_GROUND) (local.get $ix) (local.get $iy) (i32.const 1) (i32.const 0))) ;; Rusty Pipe
+        (drop (call $item_spawn (i32.const 4)  (global.get $ILOC_GROUND) (i32.add (local.get $ix) (i32.const 2)) (local.get $iy) (i32.const 2) (i32.const 0))) ;; Wooden Branch x2
+        (drop (call $item_spawn (i32.const 17) (global.get $ILOC_GROUND) (local.get $ix) (i32.add (local.get $iy) (i32.const 2)) (i32.const 2) (i32.const 0))) ;; Animal Hide x2
+        (drop (call $item_spawn (i32.const 16) (global.get $ILOC_GROUND) (i32.add (local.get $ix) (i32.const 3)) (i32.add (local.get $iy) (i32.const 1)) (i32.const 1) (i32.const 0))) ;; Raw Meat
+        (return)
+      )
+    )
+    ;; Roadside Workshop
+    (drop (call $item_spawn (i32.const 5)  (global.get $ILOC_GROUND) (local.get $ix) (local.get $iy) (i32.const 2) (i32.const 0))) ;; Scrap Metal x2
+    (drop (call $item_spawn (i32.const 3)  (global.get $ILOC_GROUND) (i32.add (local.get $ix) (i32.const 2)) (local.get $iy) (i32.const 1) (i32.const 0))) ;; Scrap Crossbow
+    (drop (call $item_spawn (i32.const 12) (global.get $ILOC_GROUND) (local.get $ix) (i32.add (local.get $iy) (i32.const 2)) (i32.const 1) (i32.const 0))) ;; Canvas Backpack
+  )
+
+  ;; Spawn purposeful POI loot inside settlements + sparse natural herbs/branches in the wild (NO random forest junk!).
   (func $items_spawn_sector_loot (param $sx i32) (param $sy i32)
     (local $n i32)
     (local $tries i32)
     (local $lx i32)
     (local $ly i32)
     (local $def i32)
-    (local $roll i32)
+    (local $sec_seed i32)
+    (local $theme i32)
 
     (if (i32.le_s (i32.load (global.get $HDR_ITEM_DEF_COUNT)) (i32.const 0))
       (then (return))
     )
 
-    ;; Starting Sector (0,0) guaranteed salvage around crossroads & ruins
     (if (i32.and (i32.eqz (local.get $sx)) (i32.eqz (local.get $sy)))
       (then
+        ;; Small abandoned traveler's roadside bundle at crossroads (32, 32)
         (drop (call $item_spawn (i32.const 5)  (global.get $ILOC_GROUND) (i32.const 33) (i32.const 32) (i32.const 2) (i32.const 0))) ;; Scrap Metal x2
         (drop (call $item_spawn (i32.const 9)  (global.get $ILOC_GROUND) (i32.const 31) (i32.const 32) (i32.const 2) (i32.const 0))) ;; Wild Herbs x2
         (drop (call $item_spawn (i32.const 12) (global.get $ILOC_GROUND) (i32.const 32) (i32.const 30) (i32.const 1) (i32.const 0))) ;; Canvas Backpack
-        (drop (call $item_spawn (i32.const 3)  (global.get $ILOC_GROUND) (i32.const 34) (i32.const 32) (i32.const 1) (i32.const 0))) ;; Scrap Crossbow
-        (drop (call $item_spawn (i32.const 14) (global.get $ILOC_GROUND) (i32.const 32) (i32.const 34) (i32.const 1) (i32.const 0))) ;; Canned Rations
-        (drop (call $item_spawn (i32.const 4)  (global.get $ILOC_GROUND) (i32.const 30) (i32.const 32) (i32.const 2) (i32.const 0))) ;; Wooden Branch x2
-        (drop (call $item_spawn (i32.const 13) (global.get $ILOC_GROUND) (i32.const 25) (i32.const 26) (i32.const 1) (i32.const 0))) ;; Iron Cleaver
-        (drop (call $item_spawn (i32.const 2)  (global.get $ILOC_GROUND) (i32.const 37) (i32.const 27) (i32.const 1) (i32.const 0))) ;; Rusty Pipe
-        (drop (call $item_spawn (i32.const 8)  (global.get $ILOC_GROUND) (i32.const 28) (i32.const 37) (i32.const 1) (i32.const 0))) ;; Herbal Salve
+
+        ;; Meaningful interior loot inside Sector (0,0)'s purposeful buildings!
+        (call $items_spawn_poi_loot (i32.const 23) (i32.const 24) (i32.const 7) (i32.const 6) (i32.const 0)) ;; West Hamlet Home A
+        (call $items_spawn_poi_loot (i32.const 14) (i32.const 24) (i32.const 7) (i32.const 6) (i32.const 0)) ;; West Hamlet Home B
+        (call $items_spawn_poi_loot (i32.const 35) (i32.const 24) (i32.const 8) (i32.const 6) (i32.const 1)) ;; Bandit-Held General Store
+        (call $items_spawn_poi_loot (i32.const 23) (i32.const 36) (i32.const 8) (i32.const 6) (i32.const 2)) ;; Isolated Farmstead
+      )
+      (else
+        (local.set $sec_seed
+          (i32.or
+            (i32.xor
+              (i32.load (global.get $HDR_WORLD_SEED))
+              (i32.xor (i32.mul (local.get $sx) (i32.const 73856093))
+                       (i32.mul (local.get $sy) (i32.const 19349663)))
+            )
+            (i32.const 1)
+          )
+        )
+        (local.set $theme (i32.rem_u (call $abs_i32 (local.get $sec_seed)) (i32.const 3)))
+        (if (i32.eqz (local.get $theme))
+          (then
+            (call $items_spawn_poi_loot (i32.const 16) (i32.const 23) (i32.const 7) (i32.const 6) (i32.const 0))
+            (call $items_spawn_poi_loot (i32.const 24) (i32.const 23) (i32.const 7) (i32.const 6) (i32.const 0))
+            (call $items_spawn_poi_loot (i32.const 20) (i32.const 35) (i32.const 7) (i32.const 6) (i32.const 0))
+            (call $items_spawn_poi_loot (i32.const 36) (i32.const 24) (i32.const 8) (i32.const 6) (i32.const 1))
+          )
+          (else
+            (if (i32.eq (local.get $theme) (i32.const 1))
+              (then
+                (call $items_spawn_poi_loot (i32.const 18) (i32.const 38) (i32.const 8) (i32.const 6) (i32.const 2))
+                (call $items_spawn_poi_loot (i32.const 36) (i32.const 24) (i32.const 9) (i32.const 6) (i32.const 3))
+              )
+              (else
+                (call $items_spawn_poi_loot (i32.const 36) (i32.const 35) (i32.const 9) (i32.const 6) (i32.const 1))
+                (call $items_spawn_poi_loot (i32.const 15) (i32.const 18) (i32.const 7) (i32.const 6) (i32.const 0))
+              )
+            )
+          )
+        )
       )
     )
 
-    ;; Scatter 28 salvage & food stacks across the sector
+    ;; Outdoors in nature: ONLY sparse Wild Herbs (7) & fallen Wooden Branches (4) — zero random forest clutter!
     (local.set $n (i32.const 0))
     (local.set $tries (i32.const 0))
     (block $done
       (loop $lp
-        (br_if $done (i32.ge_s (local.get $n) (i32.const 28)))
-        (br_if $done (i32.ge_s (local.get $tries) (i32.const 300)))
+        (br_if $done (i32.ge_s (local.get $n) (i32.const 11)))
+        (br_if $done (i32.ge_s (local.get $tries) (i32.const 200)))
         (local.set $tries (i32.add (local.get $tries) (i32.const 1)))
 
-        (local.set $lx (i32.add (i32.const 2) (i32.rem_u (call $rng_next) (i32.const 60))))
-        (local.set $ly (i32.add (i32.const 2) (i32.rem_u (call $rng_next) (i32.const 60))))
-        (if (call $world_is_passable (local.get $lx) (local.get $ly))
+        (local.set $lx (i32.add (i32.const 3) (i32.rem_u (call $rng_next) (i32.const 58))))
+        (local.set $ly (i32.add (i32.const 3) (i32.rem_u (call $rng_next) (i32.const 58))))
+        (if (i32.and (call $world_is_passable (local.get $lx) (local.get $ly))
+                     (i32.eq (call $world_tile_terrain (local.get $lx) (local.get $ly)) (global.get $TERRAIN_GRASS)))
           (then
-            (local.set $roll (i32.rem_u (call $rng_next) (i32.const 12)))
-            (if (i32.lt_u (local.get $roll) (i32.const 3))
-              (then (local.set $def (i32.const 4)))
-              (else
-                (if (i32.lt_u (local.get $roll) (i32.const 5))
-                  (then (local.set $def (i32.const 5)))
-                  (else
-                    (if (i32.lt_u (local.get $roll) (i32.const 7))
-                      (then (local.set $def (i32.const 6)))
-                      (else
-                        (if (i32.lt_u (local.get $roll) (i32.const 9))
-                          (then (local.set $def (i32.const 9)))
-                          (else
-                            (if (i32.lt_u (local.get $roll) (i32.const 11))
-                              (then (local.set $def (i32.const 14))) ;; Canned Rations
-                              (else (local.set $def (i32.const 7)))  ;; Clean Bandage
-                            )
-                          )
-                        )
-                      )
-                    )
-                  )
-                )
-              )
-            )
+            (local.set $def (select (i32.const 9) (i32.const 4) (i32.lt_u (local.get $n) (i32.const 7))))
             (drop (call $item_spawn (local.get $def) (global.get $ILOC_GROUND) (local.get $lx) (local.get $ly) (i32.const 1) (i32.const 0)))
             (local.set $n (i32.add (local.get $n) (i32.const 1)))
           )
@@ -593,14 +752,25 @@
     (local $qty i32)
     (local $ok1 i32)
     (local $ok2 i32)
+    (local $rflags i32)
 
     (if (i32.or (i32.le_s (local.get $recipe_id) (i32.const 0))
                 (i32.ge_s (local.get $recipe_id) (global.get $RECIPE_DEF_MAX)))
       (then (return (i32.const 0)))
     )
     (local.set $raddr (call $rdef_addr (local.get $recipe_id)))
-    (if (i32.eqz (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_OUT_DEF_ID))))
+    (local.set $rflags (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_FLAGS))))
+    (if (i32.and
+          (i32.eqz (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_OUT_DEF_ID))))
+          (i32.eqz (i32.and (local.get $rflags) (global.get $RFLAG_PLACES_FIRE))))
       (then (return (i32.const 0)))
+    )
+    (if (i32.ne (i32.and (local.get $rflags) (global.get $RFLAG_NEEDS_FIRE)) (i32.const 0))
+      (then
+        (if (i32.eqz (call $world_is_near_campfire (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))))
+          (then (return (i32.const 0)))
+        )
+      )
     )
 
     (local.set $req1 (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_TAG1))))
@@ -1183,14 +1353,13 @@
     (i32.const 1)
   )
 
-  ;; Use ONE unit of a consumable medical or food item stack.
-  ;; Medical items heal HP (+Survival bonus & Field Medic perk) and stop Bleeding!
-  ;; Food items restore Hunger (+Stamina boost).
+  ;; Use ONE unit of a consumable medical, food, or water item stack.
   (func $cmd_use_item (param $id i32) (result i32)
     (local $def_id i32)
     (local $tags i32)
     (local $heal i32)
     (local $hunger_add i32)
+    (local $thirst_add i32)
     (local $ap_cost i32)
     (local $hp i32)
     (local $max_hp i32)
@@ -1200,6 +1369,8 @@
     (local $pid i32)
     (local $qty i32)
     (local $surv_lvl i32)
+    (local $dur i32)
+    (local $max_d i32)
 
     (if (i32.or (i32.le_s (local.get $id) (i32.const 0)) (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
       (then (return (i32.const 0)))
@@ -1211,14 +1382,28 @@
     (local.set $tags       (call $idef_tags (local.get $def_id)))
     (local.set $heal       (call $idef_heal (local.get $def_id)))
     (local.set $hunger_add (call $idef_hunger (local.get $def_id)))
-    (if (i32.and (i32.le_s (local.get $heal) (i32.const 0)) (i32.le_s (local.get $hunger_add) (i32.const 0)))
+    (local.set $thirst_add (call $idef_thirst (local.get $def_id)))
+    (if (i32.and (i32.le_s (local.get $heal) (i32.const 0))
+                 (i32.and (i32.le_s (local.get $hunger_add) (i32.const 0))
+                          (i32.le_s (local.get $thirst_add) (i32.const 0))))
       (then (return (i32.const 0)))
+    )
+
+    ;; Stale perishable food (< 50% freshness) gives 75% nutrition
+    (local.set $max_d (call $item_max_dur (local.get $id)))
+    (local.set $dur   (call $item_dur (local.get $id)))
+    (if (i32.and (i32.gt_s (local.get $max_d) (i32.const 0))
+                 (i32.ne (i32.and (local.get $tags) (global.get $TAG_PERISHABLE)) (i32.const 0)))
+      (then
+        (if (i32.lt_s (i32.shl (local.get $dur) (i32.const 1)) (local.get $max_d))
+          (then (local.set $hunger_add (i32.div_s (i32.mul (local.get $hunger_add) (i32.const 75)) (i32.const 100))))
+        )
+      )
     )
 
     (local.set $ap_cost (call $max_i32 (i32.const 50) (call $idef_ap_cost (local.get $def_id))))
     (if (i32.ne (i32.and (local.get $tags) (global.get $TAG_MEDICAL)) (i32.const 0))
       (then
-        ;; Survival skill & Field Medic perk scale medical healing & speed!
         (local.set $surv_lvl (call $skill_level (global.get $SKILL_SURVIVAL)))
         (local.set $heal (i32.add (local.get $heal) (i32.mul (i32.sub (local.get $surv_lvl) (i32.const 1)) (i32.const 4))))
         (if (call $has_perk (global.get $PERK_FIELD_MEDIC))
@@ -1235,12 +1420,25 @@
     )
 
     (local.set $pid (i32.load (global.get $HDR_PLAYER_ID)))
-    (local.set $hp (i32.load (global.get $HDR_PLAYER_HP)))
-    (local.set $max_hp (i32.load (global.get $HDR_PLAYER_MAX_HP)))
-    (local.set $new_hp (call $min_i32 (local.get $max_hp) (i32.add (local.get $hp) (local.get $heal))))
-    (local.set $gained_hp (i32.sub (local.get $new_hp) (local.get $hp)))
-    (i32.store (global.get $HDR_PLAYER_HP) (local.get $new_hp))
-    (i32.store16 (i32.add (global.get $ENT_HP_BASE) (i32.shl (local.get $pid) (i32.const 1))) (local.get $new_hp))
+    (local.set $gained_hp (i32.const 0))
+    (if (i32.gt_s (local.get $heal) (i32.const 0))
+      (then
+        (local.set $hp (i32.load (global.get $HDR_PLAYER_HP)))
+        (local.set $max_hp (i32.load (global.get $HDR_PLAYER_MAX_HP)))
+        (local.set $new_hp (call $min_i32 (local.get $max_hp) (i32.add (local.get $hp) (local.get $heal))))
+        (local.set $gained_hp (i32.sub (local.get $new_hp) (local.get $hp)))
+        (i32.store (global.get $HDR_PLAYER_HP) (local.get $new_hp))
+        (i32.store16 (i32.add (global.get $ENT_HP_BASE) (i32.shl (local.get $pid) (i32.const 1))) (local.get $new_hp))
+      )
+      (else
+        (if (i32.lt_s (local.get $heal) (i32.const 0))
+          (then
+            (drop (call $ecs_apply_damage (local.get $pid) (i32.sub (i32.const 0) (local.get $heal))))
+            (local.set $gained_hp (local.get $heal))
+          )
+        )
+      )
+    )
 
     ;; Medical items cure active Bleeding!
     (local.set $cured_bleed (i32.const 0))
@@ -1253,16 +1451,18 @@
       )
     )
 
-    ;; Food items restore Hunger (x10 scale) & Stamina
+    ;; Food restores Hunger (x10 scale); Drinks restore Thirst (x10 scale)
     (if (i32.gt_s (local.get $hunger_add) (i32.const 0))
       (then
-        (i32.store
-          (global.get $HDR_PLAYER_HUNGER)
+        (i32.store (global.get $HDR_PLAYER_HUNGER)
           (call $min_i32 (global.get $VITAL_MAX) (i32.add (i32.load (global.get $HDR_PLAYER_HUNGER)) (i32.mul (local.get $hunger_add) (i32.const 10))))
         )
-        (i32.store
-          (global.get $HDR_PLAYER_STAMINA)
-          (call $min_i32 (global.get $VITAL_MAX) (i32.add (i32.load (global.get $HDR_PLAYER_STAMINA)) (i32.const 250)))
+      )
+    )
+    (if (i32.gt_s (local.get $thirst_add) (i32.const 0))
+      (then
+        (i32.store (global.get $HDR_PLAYER_THIRST)
+          (call $min_i32 (global.get $VITAL_MAX) (i32.add (i32.load (global.get $HDR_PLAYER_THIRST)) (i32.mul (local.get $thirst_add) (i32.const 10))))
         )
       )
     )
@@ -1276,19 +1476,164 @@
       )
     )
 
+    ;; Drinking Dirty or Clean Water returns your reusable empty Water Vessel (defId=19)!
+    (if (i32.ne (i32.and (local.get $tags) (i32.or (global.get $TAG_WATER_DIRTY) (global.get $TAG_WATER_CLEAN))) (i32.const 0))
+      (then
+        (drop (call $item_spawn (i32.const 19) (global.get $ILOC_INVENTORY) (local.get $pid) (i32.const 0) (i32.const 1) (i32.const 0)))
+      )
+    )
+
     (call $items_recalc_stats)
     (call $push_event
       (global.get $EVT_HEAL) (local.get $pid)
       (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
       (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
       (local.get $gained_hp)
-      (i32.or (i32.shl (local.get $hunger_add) (i32.const 16)) (local.get $cured_bleed))
+      (i32.or
+        (i32.shl (local.get $hunger_add) (i32.const 16))
+        (i32.or (i32.shl (local.get $thirst_add) (i32.const 8)) (local.get $cured_bleed))
+      )
     )
     (if (i32.ne (i32.and (local.get $tags) (global.get $TAG_MEDICAL)) (i32.const 0))
       (then (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 20)))
     )
     (call $spend_player_ap (local.get $ap_cost) (i32.const 0))
     (call $set_dirty (i32.or (global.get $DIRTY_INVENTORY) (i32.or (global.get $DIRTY_VITALS) (global.get $DIRTY_LOG))))
+    (i32.const 1)
+  )
+
+  ;; Scoop Dirty Pond Water (defId=20) from an adjacent TERRAIN_WATER tile into a carried Water Vessel (defId=19).
+  (func $cmd_collect_water (param $tx i32) (param $ty i32) (result i32)
+    (local $px i32)
+    (local $py i32)
+    (local $vessel_id i32)
+    (local $id i32)
+    (local $qty i32)
+
+    (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+    (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+
+    (if (i32.lt_s (local.get $tx) (i32.const 0))
+      (then
+        (if (i32.eqz (call $world_is_near_water (local.get $px) (local.get $py)))
+          (then (return (i32.const 0)))
+        )
+        (local.set $tx (local.get $px))
+        (local.set $ty (local.get $py))
+      )
+      (else
+        (if (i32.or (i32.ne (call $world_tile_terrain (local.get $tx) (local.get $ty)) (global.get $TERRAIN_WATER))
+                    (i32.gt_s (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)) (i32.const 1)))
+          (then (return (i32.const 0)))
+        )
+      )
+    )
+
+    (local.set $vessel_id (i32.const -1))
+    (local.set $id (i32.const 1))
+    (block $found
+      (loop $lp
+        (br_if $found (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
+        (if (call $item_is_carried (local.get $id))
+          (then
+            (if (i32.ne (i32.and (call $idef_tags (call $item_def_id (local.get $id))) (global.get $TAG_WATER_VESSEL)) (i32.const 0))
+              (then
+                (local.set $vessel_id (local.get $id))
+                (br $found)
+              )
+            )
+          )
+        )
+        (local.set $id (i32.add (local.get $id) (i32.const 1)))
+        (br $lp)
+      )
+    )
+    (if (i32.le_s (local.get $vessel_id) (i32.const 0))
+      (then (return (i32.const 0)))
+    )
+    (if (i32.eqz (call $ensure_player_ap (i32.const 50) (i32.const 0)))
+      (then (return (i32.const 0)))
+    )
+
+    (local.set $qty (call $item_qty (local.get $vessel_id)))
+    (if (i32.le_s (local.get $qty) (i32.const 1))
+      (then (call $item_free (local.get $vessel_id)))
+      (else (i32.store16 (i32.add (call $item_addr (local.get $vessel_id)) (global.get $ITEM_OFF_QTY)) (i32.sub (local.get $qty) (i32.const 1))))
+    )
+    (drop (call $item_spawn (i32.const 20) (global.get $ILOC_INVENTORY) (i32.load (global.get $HDR_PLAYER_ID)) (i32.const 0) (i32.const 1) (i32.const 0)))
+    (call $items_recalc_stats)
+    (call $push_event
+      (global.get $EVT_WATER_COLLECTED) (i32.load (global.get $HDR_PLAYER_ID))
+      (local.get $tx) (local.get $ty) (local.get $px) (local.get $py)
+      (i32.const 20) (i32.const 0)
+    )
+    (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 12))
+    (call $spend_player_ap (i32.const 50) (i32.const 0))
+    (call $set_dirty (i32.or (global.get $DIRTY_INVENTORY) (global.get $DIRTY_LOG)))
+    (i32.const 1)
+  )
+
+  ;; Repair a damaged weapon using 1x [METAL] or 1x [WOOD] (+50% durability, 60 AP).
+  (func $cmd_repair_item (param $id i32) (result i32)
+    (local $def_id i32)
+    (local $tags i32)
+    (local $dur i32)
+    (local $max_d i32)
+    (local $new_dur i32)
+    (local $mat_tag i32)
+    (local $scan i32)
+    (local $found_mat i32)
+
+    (if (i32.or (i32.le_s (local.get $id) (i32.const 0)) (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
+      (then (return (i32.const 0)))
+    )
+    (if (i32.eqz (call $item_is_carried (local.get $id))) (then (return (i32.const 0))))
+    (local.set $def_id (call $item_def_id (local.get $id)))
+    (local.set $tags   (call $idef_tags (local.get $def_id)))
+    (local.set $dur    (call $item_dur (local.get $id)))
+    (local.set $max_d  (call $item_max_dur (local.get $id)))
+    (if (i32.or (i32.le_s (local.get $max_d) (i32.const 0))
+                (i32.or (i32.ge_s (local.get $dur) (local.get $max_d))
+                        (i32.ne (i32.and (local.get $tags) (global.get $TAG_PERISHABLE)) (i32.const 0))))
+      (then (return (i32.const 0)))
+    )
+
+    (local.set $mat_tag (i32.or (global.get $TAG_METAL) (global.get $TAG_WOOD)))
+    (local.set $found_mat (i32.const 0))
+    (local.set $scan (i32.const 1))
+    (block $f
+      (loop $lp
+        (br_if $f (i32.ge_s (local.get $scan) (global.get $MAX_ITEMS)))
+        (if (i32.and (i32.ne (local.get $scan) (local.get $id)) (call $item_is_craft_material (local.get $scan)))
+          (then
+            (if (i32.ne (i32.and (call $idef_tags (call $item_def_id (local.get $scan))) (local.get $mat_tag)) (i32.const 0))
+              (then
+                (local.set $found_mat (i32.const 1))
+                (br $f)
+              )
+            )
+          )
+        )
+        (local.set $scan (i32.add (local.get $scan) (i32.const 1)))
+        (br $lp)
+      )
+    )
+    (if (i32.eqz (local.get $found_mat)) (then (return (i32.const 0))))
+    (if (i32.eqz (call $ensure_player_ap (i32.const 60) (i32.const 0))) (then (return (i32.const 0))))
+
+    (call $consume_tagged_materials (local.get $mat_tag) (i32.const 1) (i32.const 0))
+    (local.set $new_dur (call $min_i32 (local.get $max_d) (i32.add (local.get $dur) (call $max_i32 (i32.const 10) (i32.shr_s (local.get $max_d) (i32.const 1))))))
+    (i32.store16 (i32.add (call $item_addr (local.get $id)) (global.get $ITEM_OFF_DUR)) (local.get $new_dur))
+    (call $items_recalc_stats)
+    (call $push_event
+      (global.get $EVT_ITEM_REPAIRED) (i32.load (global.get $HDR_PLAYER_ID))
+      (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
+      (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
+      (local.get $def_id) (local.get $new_dur)
+    )
+    (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 18))
+    (call $spend_player_ap (i32.const 60) (i32.const 0))
+    (call $set_dirty (i32.or (global.get $DIRTY_INVENTORY) (global.get $DIRTY_LOG)))
     (i32.const 1)
   )
 
@@ -1379,7 +1724,8 @@
       (local.get $qty)
       (i32.or (i32.shl (local.get $fit_qty) (i32.const 16)) (local.get $drop_qty))
     )
-    (call $vitals_spend_stamina (i32.const 45))
+    (call $vitals_exert_thirst (i32.const 12))
+    (call $items_wear_weapon (i32.load (global.get $HDR_EQ_MELEE_ITEM)) (i32.const 1))
     (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 24))
     (call $spend_player_ap (local.get $chop_ap) (i32.const 0))
     (call $set_dirty (i32.or (global.get $DIRTY_INVENTORY) (i32.or (global.get $DIRTY_RENDER) (global.get $DIRTY_LOG))))
@@ -1395,6 +1741,8 @@
     (local $cnt1 i32)
     (local $req2 i32)
     (local $cnt2 i32)
+    (local $rflags i32)
+    (local $placed i32)
 
     (if (i32.eqz (call $can_craft_recipe (local.get $recipe_id)))
       (then
@@ -1408,10 +1756,10 @@
       )
     )
 
-    (local.set $raddr (call $rdef_addr (local.get $recipe_id)))
+    (local.set $raddr   (call $rdef_addr (local.get $recipe_id)))
     (local.set $out_def (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_OUT_DEF_ID))))
+    (local.set $rflags  (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_FLAGS))))
     (local.set $ap_cost (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_AP_COST))))
-    ;; Survival skill reduces crafting AP cost by 6% per level above 1 (min 50% of base)
     (local.set $ap_cost
       (call $max_i32
         (i32.shr_u (local.get $ap_cost) (i32.const 1))
@@ -1424,13 +1772,37 @@
         )
       )
     )
-    (local.set $req1    (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_TAG1))))
-    (local.set $cnt1    (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_CNT1))))
-    (local.set $req2    (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_TAG2))))
-    (local.set $cnt2    (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_CNT2))))
+    (local.set $req1 (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_TAG1))))
+    (local.set $cnt1 (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_CNT1))))
+    (local.set $req2 (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_TAG2))))
+    (local.set $cnt2 (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_CNT2))))
 
     (if (i32.eqz (call $ensure_player_ap (local.get $ap_cost) (i32.const 0)))
       (then (return (i32.const 0)))
+    )
+
+    ;; Special structure recipe: Build Campfire directly on an adjacent open tile!
+    (if (i32.ne (i32.and (local.get $rflags) (global.get $RFLAG_PLACES_FIRE)) (i32.const 0))
+      (then
+        (local.set $placed (call $world_place_campfire_near (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))))
+        (if (i32.lt_s (local.get $placed) (i32.const 0))
+          (then (return (i32.const 0)))
+        )
+        (if (i32.gt_s (local.get $cnt1) (i32.const 0))
+          (then (call $consume_tagged_materials (local.get $req1) (local.get $cnt1) (local.get $req2)))
+        )
+        (call $items_recalc_stats)
+        (call $push_event
+          (global.get $EVT_CAMPFIRE_LIT) (i32.load (global.get $HDR_PLAYER_ID))
+          (i32.shr_u (local.get $placed) (i32.const 8)) (i32.and (local.get $placed) (i32.const 255))
+          (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
+          (i32.const 0) (local.get $recipe_id)
+        )
+        (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 28))
+        (call $spend_player_ap (local.get $ap_cost) (i32.const 0))
+        (call $set_dirty (i32.or (global.get $DIRTY_INVENTORY) (i32.or (global.get $DIRTY_RENDER) (global.get $DIRTY_LOG))))
+        (return (i32.const 1))
+      )
     )
 
     (if (i32.gt_s (local.get $cnt1) (i32.const 0))

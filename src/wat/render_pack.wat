@@ -85,6 +85,8 @@
     (local $gear_mask i32)
     (local $hp_pack f32)
     (local $hover_ent i32)
+    (local $elev i32)
+    (local $elev_f f32)
 
     (call $reset_render_buffer)
 
@@ -110,11 +112,12 @@
                 )
                 (local.set $terrain (i32.load8_u (i32.add (local.get $addr) (global.get $TILE_OFF_TERRAIN))))
                 (local.set $wall    (i32.load8_u (i32.add (local.get $addr) (global.get $TILE_OFF_WALL))))
+                (local.set $elev    (call $world_tile_elev (local.get $tx) (local.get $ty)))
+                (local.set $elev_f  (f32.convert_i32_s (local.get $elev)))
                 (local.set $parity  (i32.and (i32.add (local.get $tx) (local.get $ty)) (i32.const 1)))
 
                 (if (i32.eq (local.get $terrain) (global.get $TERRAIN_DIRT_ROAD))
                   (then
-                    ;; Fast curated dirt road: warm sandy ochre (75 AP)
                     (local.set $r (select (f32.const 0.50) (f32.const 0.45) (local.get $parity)))
                     (local.set $g (select (f32.const 0.40) (f32.const 0.36) (local.get $parity)))
                     (local.set $b (select (f32.const 0.26) (f32.const 0.23) (local.get $parity)))
@@ -122,7 +125,6 @@
                   (else
                     (if (i32.eq (local.get $terrain) (global.get $TERRAIN_MUD))
                       (then
-                        ;; Heavy dark wet mud/bog (180 AP — clearly distinct from grass & road!)
                         (local.set $r (select (f32.const 0.20) (f32.const 0.16) (local.get $parity)))
                         (local.set $g (select (f32.const 0.15) (f32.const 0.12) (local.get $parity)))
                         (local.set $b (select (f32.const 0.11) (f32.const 0.09) (local.get $parity)))
@@ -130,21 +132,48 @@
                       (else
                         (if (i32.eq (local.get $terrain) (global.get $TERRAIN_STONE_FLOOR))
                           (then
-                            (local.set $r (select (f32.const 0.36) (f32.const 0.33) (local.get $parity)))
-                            (local.set $g (select (f32.const 0.38) (f32.const 0.35) (local.get $parity)))
-                            (local.set $b (select (f32.const 0.40) (f32.const 0.37) (local.get $parity)))
+                            ;; Highland ridges slightly brighter rocky slate; building stone crisp grey
+                            (local.set $r (select (f32.const 0.42) (f32.const 0.36) (i32.ge_s (local.get $elev) (i32.const 3))))
+                            (local.set $g (select (f32.const 0.44) (f32.const 0.38) (i32.ge_s (local.get $elev) (i32.const 3))))
+                            (local.set $b (select (f32.const 0.46) (f32.const 0.40) (i32.ge_s (local.get $elev) (i32.const 3))))
+                            (if (i32.eqz (local.get $parity))
+                              (then
+                                (local.set $r (f32.sub (local.get $r) (f32.const 0.03)))
+                                (local.set $g (f32.sub (local.get $g) (f32.const 0.03)))
+                                (local.set $b (f32.sub (local.get $b) (f32.const 0.03)))
+                              )
+                            )
                           )
                           (else
                             (if (i32.eq (local.get $terrain) (global.get $TERRAIN_WATER))
                               (then
                                 (local.set $r (select (f32.const 0.11) (f32.const 0.10) (local.get $parity)))
-                                (local.set $g (select (f32.const 0.26) (f32.const 0.23) (local.get $parity)))
-                                (local.set $b (select (f32.const 0.39) (f32.const 0.36) (local.get $parity)))
+                                (local.set $g (select (f32.const 0.28) (f32.const 0.25) (local.get $parity)))
+                                (local.set $b (select (f32.const 0.44) (f32.const 0.40) (local.get $parity)))
                               )
                               (else
-                                (local.set $r (select (f32.const 0.22) (f32.const 0.19) (local.get $parity)))
-                                (local.set $g (select (f32.const 0.33) (f32.const 0.29) (local.get $parity)))
-                                (local.set $b (select (f32.const 0.21) (f32.const 0.18) (local.get $parity)))
+                                ;; Grass tinted naturally by elevation: lush Valley (0), sunlit Plains (1), warm olive Hills (2+)
+                                (if (i32.eqz (local.get $elev))
+                                  (then
+                                    (local.set $r (select (f32.const 0.15) (f32.const 0.13) (local.get $parity)))
+                                    (local.set $g (select (f32.const 0.29) (f32.const 0.26) (local.get $parity)))
+                                    (local.set $b (select (f32.const 0.18) (f32.const 0.16) (local.get $parity)))
+                                  )
+                                  (else
+                                    (if (i32.ge_s (local.get $elev) (i32.const 2))
+                                      (then
+                                        (local.set $r (select (f32.const 0.30) (f32.const 0.26) (local.get $parity)))
+                                        (local.set $g (select (f32.const 0.38) (f32.const 0.34) (local.get $parity)))
+                                        (local.set $b (select (f32.const 0.21) (f32.const 0.19) (local.get $parity)))
+                                      )
+                                      (else
+                                        (local.set $r (select (f32.const 0.22) (f32.const 0.19) (local.get $parity)))
+                                        (local.set $g (select (f32.const 0.34) (f32.const 0.30) (local.get $parity)))
+                                        (local.set $b (select (f32.const 0.21) (f32.const 0.18) (local.get $parity)))
+                                      )
+                                    )
+                                  )
+                                )
                               )
                             )
                           )
@@ -157,7 +186,7 @@
                 (call $push_render_instance
                   (f32.convert_i32_s (local.get $tx))
                   (f32.convert_i32_s (local.get $ty))
-                  (f32.const 0.0)
+                  (local.get $elev_f)
                   (f32.convert_i32_s (global.get $SPRITE_TILE_DIAMOND))
                   (local.get $r) (local.get $g) (local.get $b)
                   (local.get $vis_f)
@@ -168,7 +197,7 @@
                     (call $push_render_instance
                       (f32.convert_i32_s (local.get $tx))
                       (f32.convert_i32_s (local.get $ty))
-                      (f32.const 0.50)
+                      (f32.add (local.get $elev_f) (f32.const 0.50))
                       (f32.convert_i32_s (global.get $SPRITE_WALL_BLOCK))
                       (f32.const 0.56) (f32.const 0.58) (f32.const 0.60)
                       (local.get $vis_f)
@@ -180,10 +209,24 @@
                         (call $push_render_instance
                           (f32.convert_i32_s (local.get $tx))
                           (f32.convert_i32_s (local.get $ty))
-                          (f32.const 0.50)
+                          (f32.add (local.get $elev_f) (f32.const 0.50))
                           (f32.convert_i32_s (global.get $SPRITE_TREE))
                           (f32.const 0.18) (f32.const 0.45) (f32.const 0.24)
                           (local.get $vis_f)
+                        )
+                      )
+                      (else
+                        (if (i32.eq (local.get $wall) (global.get $WALL_CAMPFIRE))
+                          (then
+                            (call $push_render_instance
+                              (f32.convert_i32_s (local.get $tx))
+                              (f32.convert_i32_s (local.get $ty))
+                              (f32.add (local.get $elev_f) (f32.const 0.35))
+                              (f32.convert_i32_s (global.get $SPRITE_CAMPFIRE))
+                              (f32.const 1.00) (f32.const 0.56) (f32.const 0.16)
+                              (local.get $vis_f)
+                            )
+                          )
                         )
                       )
                     )
@@ -255,7 +298,7 @@
         (call $push_render_instance
           (f32.convert_i32_s (local.get $sx))
           (f32.convert_i32_s (local.get $sy))
-          (f32.const 0.08)
+          (f32.add (f32.convert_i32_s (call $world_tile_elev (local.get $sx) (local.get $sy))) (f32.const 0.08))
           (f32.convert_i32_s (global.get $SPRITE_PATH_PIP))
           (local.get $r) (local.get $g) (local.get $b)
           (local.get $vis_f)
@@ -328,7 +371,7 @@
         (call $push_render_instance
           (f32.convert_i32_s (local.get $hx))
           (f32.convert_i32_s (local.get $hy))
-          (f32.const 0.18)
+          (f32.add (f32.convert_i32_s (call $world_tile_elev (local.get $hx) (local.get $hy))) (f32.const 0.18))
           (f32.convert_i32_s (global.get $SPRITE_CURSOR_RING))
           (local.get $r) (local.get $g) (local.get $b)
           (f32.const 1.0)
@@ -358,7 +401,7 @@
                 (call $push_render_instance
                   (f32.convert_i32_s (local.get $ix))
                   (f32.convert_i32_s (local.get $iy))
-                  (f32.const 0.22)
+                  (f32.add (f32.convert_i32_s (call $world_tile_elev (local.get $ix) (local.get $iy))) (f32.const 0.22))
                   (f32.convert_i32_s (global.get $SPRITE_LOOT_DROP))
                   (f32.const 0.96) (f32.const 0.78) (f32.const 0.26)
                   (local.get $vis_f)
@@ -394,7 +437,7 @@
                 (call $push_render_instance
                   (f32.convert_i32_s (local.get $ex))
                   (f32.convert_i32_s (local.get $ey))
-                  (f32.const 0.24)
+                  (f32.add (f32.convert_i32_s (call $world_tile_elev (local.get $ex) (local.get $ey))) (f32.const 0.24))
                   (f32.convert_i32_s (global.get $SPRITE_CORPSE))
                   (f32.const 0.62) (f32.const 0.24) (f32.const 0.24)
                   (local.get $vis_f)
@@ -495,7 +538,7 @@
                     (call $push_render_instance
                       (f32.convert_i32_s (local.get $ex))
                       (f32.convert_i32_s (local.get $ey))
-                      (f32.const 0.45)
+                      (f32.add (f32.convert_i32_s (call $world_tile_elev (local.get $ex) (local.get $ey))) (f32.const 0.45))
                       (f32.convert_i32_s (global.get $SPRITE_ANIMAL_WILDLIFE))
                       (local.get $r) (local.get $g) (local.get $b)
                       (f32.add (f32.convert_i32_s (i32.sub (local.get $kind) (global.get $KIND_DEER))) (local.get $hp_pack))
@@ -524,7 +567,7 @@
                         (call $push_render_instance
                           (f32.convert_i32_s (local.get $ex))
                           (f32.convert_i32_s (local.get $ey))
-                          (f32.const 0.45)
+                          (f32.add (f32.convert_i32_s (call $world_tile_elev (local.get $ex) (local.get $ey))) (f32.const 0.45))
                           (f32.convert_i32_s (global.get $SPRITE_ANIMAL_PREDATOR))
                           (local.get $r) (local.get $g) (local.get $b)
                           (f32.add (f32.convert_i32_s (i32.sub (local.get $kind) (global.get $KIND_WOLF))) (local.get $hp_pack))
@@ -562,7 +605,7 @@
                         (call $push_render_instance
                           (f32.convert_i32_s (local.get $ex))
                           (f32.convert_i32_s (local.get $ey))
-                          (f32.const 0.45)
+                          (f32.add (f32.convert_i32_s (call $world_tile_elev (local.get $ex) (local.get $ey))) (f32.const 0.45))
                           (f32.convert_i32_s (global.get $SPRITE_ENEMY_MARKER))
                           (local.get $r) (local.get $g) (local.get $b)
                           (f32.add (f32.convert_i32_s (local.get $gear_mask)) (local.get $hp_pack))
@@ -589,7 +632,7 @@
         (call $push_render_instance
           (f32.convert_i32_s (local.get $px))
           (f32.convert_i32_s (local.get $py))
-          (f32.const 0.45)
+          (f32.add (f32.convert_i32_s (call $world_tile_elev (local.get $px) (local.get $py))) (f32.const 0.45))
           (f32.convert_i32_s (global.get $SPRITE_ACTOR_MARKER))
           (f32.const 0.35) (f32.const 0.85) (f32.const 0.98)
           (f32.convert_i32_s (i32.add (i32.const 1) (call $player_visual_gear_mask)))

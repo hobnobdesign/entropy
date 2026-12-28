@@ -1,4 +1,5 @@
-  ;; Phase 4: Usage-Based Skills, 8-Perk Skill Trees & Survival Vitals (Hunger, Stamina, Bleeding).
+  ;; Usage-Based Skills, 8-Perk Skill Trees & Survival Vitals (Hunger, Thirst, Bleeding)
+  ;; + Perishable Food Expiration Ticking.
 
   (func $has_perk (param $perk_bit i32) (result i32)
     (i32.ne (i32.and (i32.load (global.get $HDR_PERK_MASK)) (local.get $perk_bit)) (i32.const 0))
@@ -14,7 +15,7 @@
 
   (func $skills_init
     (local $i i32)
-    (i32.store (global.get $HDR_SKILL_POINTS) (i32.const 1)) ;; Start with 1 Skill Point so player can explore tree early!
+    (i32.store (global.get $HDR_SKILL_POINTS) (i32.const 1))
     (i32.store (global.get $HDR_PERK_MASK) (i32.const 0))
     (local.set $i (i32.const 0))
     (block $done
@@ -28,14 +29,14 @@
     )
   )
 
-  ;; Recompute derived player stats (Max HP, Max AP, Speed) from Skills, Perks & Vitals.
+  ;; Recompute derived player stats (Max HP, Max AP, Speed) from Skills, Perks & Vitals (Hunger/Thirst).
   (func $skills_recalc_derived
     (local $ath i32)
     (local $max_hp i32)
     (local $max_ap i32)
     (local $spd i32)
     (local $hunger i32)
-    (local $stam i32)
+    (local $thirst i32)
     (local $pid i32)
 
     (local.set $ath (call $skill_level (global.get $SKILL_ATHLETICS)))
@@ -49,15 +50,15 @@
       (then (local.set $max_ap (i32.add (local.get $max_ap) (i32.const 50))))
     )
 
-    ;; Base speed 100 + 4% per Athletics level above 1; mild penalty if starving/exhausted
+    ;; Base speed 100 + 4% per Athletics level; dehydration/starvation slows you down!
     (local.set $spd (i32.add (global.get $DEFAULT_SPEED) (i32.mul (i32.sub (local.get $ath) (i32.const 1)) (i32.const 4))))
     (local.set $hunger (i32.load (global.get $HDR_PLAYER_HUNGER)))
-    (local.set $stam   (i32.load (global.get $HDR_PLAYER_STAMINA)))
+    (local.set $thirst (i32.load (global.get $HDR_PLAYER_THIRST)))
     (if (i32.lt_s (local.get $hunger) (i32.const 200))
       (then (local.set $spd (i32.sub (local.get $spd) (i32.const 10))))
     )
-    (if (i32.lt_s (local.get $stam) (i32.const 200))
-      (then (local.set $spd (i32.sub (local.get $spd) (i32.const 12))))
+    (if (i32.lt_s (local.get $thirst) (i32.const 200))
+      (then (local.set $spd (i32.sub (local.get $spd) (i32.const 14))))
     )
     (local.set $spd (call $max_i32 (i32.const 65) (local.get $spd)))
 
@@ -138,7 +139,6 @@
       (then (return (i32.const 0)))
     )
 
-    ;; Odd perk IDs (1, 3, 5, 7) are Tier 2 and require the preceding Tier 1 perk (perk_id - 1)
     (if (i32.and (local.get $perk_id) (i32.const 1))
       (then
         (local.set $req_bit (i32.shl (i32.const 1) (i32.sub (local.get $perk_id) (i32.const 1))))
@@ -154,7 +154,6 @@
     (call $skills_recalc_derived)
     (call $items_recalc_stats)
 
-    ;; Iron Skin immediately grants +25 current HP as well; Pack Mule tops off +50 AP
     (if (i32.eq (local.get $perk_id) (i32.const 3))
       (then
         (i32.store (global.get $HDR_PLAYER_HP)
@@ -184,20 +183,20 @@
     (i32.const 1)
   )
 
-  ;; Spend stamina (clamped at 0).
-  (func $vitals_spend_stamina (param $amt i32)
-    (local $s i32)
-    (local.set $s (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_STAMINA)) (local.get $amt))))
-    (i32.store (global.get $HDR_PLAYER_STAMINA) (local.get $s))
+  ;; Spend a tiny amount of hydration on strenuous exertion (chopping trees, heavy swings).
+  (func $vitals_exert_thirst (param $amt i32)
+    (local $t i32)
+    (local.set $t (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_THIRST)) (local.get $amt))))
+    (i32.store (global.get $HDR_PLAYER_THIRST) (local.get $t))
     (call $skills_recalc_derived)
     (call $set_dirty (global.get $DIRTY_VITALS))
   )
 
-  ;; Advance survival vitals (Hunger drain, passive Stamina regen, Bleeding/Starving damage) by `delta` ticks.
+  ;; Advance survival vitals (Hunger, Thirst, Bleeding) AND Perishable Food Freshness by `delta` ticks!
   (func $vitals_tick (param $delta i32)
     (local $acc i32)
     (local $hunger i32)
-    (local $stam i32)
+    (local $thirst i32)
     (local $bleed i32)
     (local $pid i32)
 
@@ -206,16 +205,10 @@
       (then (return))
     )
 
-    ;; Gentle passive stamina recovery over time (+delta / 14)
-    (local.set $stam
-      (call $min_i32
-        (global.get $VITAL_MAX)
-        (i32.add (i32.load (global.get $HDR_PLAYER_STAMINA)) (i32.div_s (local.get $delta) (i32.const 14)))
-      )
-    )
-    (i32.store (global.get $HDR_PLAYER_STAMINA) (local.get $stam))
+    ;; Tick freshness of carried perishable foods smoothly with world_tick!
+    (call $items_tick_perishables (local.get $delta))
 
-    ;; Accumulate ticks and fire survival pulse every 150 ticks (~1.5 actions)
+    ;; Accumulate ticks and fire survival pulse every 150 ticks
     (local.set $acc (i32.add (i32.load (global.get $HDR_BLEED_ACCUM)) (local.get $delta)))
     (block $done
       (loop $pulse
@@ -223,13 +216,15 @@
         (br_if $done (i32.eq (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER)))
         (local.set $acc (i32.sub (local.get $acc) (i32.const 150)))
 
-        ;; Hunger drains 6 points per 150 ticks (~1.6% per turn)
-        (local.set $hunger (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_HUNGER)) (i32.const 6))))
+        ;; Hunger drains 5/1000 per pulse; Thirst drains faster (8/1000 per pulse)!
+        (local.set $hunger (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_HUNGER)) (i32.const 5))))
+        (local.set $thirst (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_THIRST)) (i32.const 8))))
         (i32.store (global.get $HDR_PLAYER_HUNGER) (local.get $hunger))
+        (i32.store (global.get $HDR_PLAYER_THIRST) (local.get $thirst))
 
         (local.set $pid (i32.load (global.get $HDR_PLAYER_ID)))
 
-        ;; Starving damage if hunger reaches 0
+        ;; Starving damage if hunger == 0
         (if (i32.eqz (local.get $hunger))
           (then
             (drop (call $ecs_apply_damage (local.get $pid) (i32.const 2)))
@@ -242,7 +237,20 @@
           )
         )
 
-        ;; Bleeding wound damage (3 HP per pulse until cured by Bandage/Salve or expires)
+        ;; Dehydration damage if thirst == 0
+        (if (i32.eqz (local.get $thirst))
+          (then
+            (drop (call $ecs_apply_damage (local.get $pid) (i32.const 3)))
+            (call $push_event
+              (global.get $EVT_BLEED_TICK) (local.get $pid)
+              (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
+              (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
+              (i32.const 3) (i32.const 2)
+            )
+          )
+        )
+
+        ;; Bleeding wound damage (3 HP per pulse until cured by Bandage/Salve)
         (local.set $bleed (i32.load (global.get $HDR_PLAYER_BLEED)))
         (if (i32.gt_s (local.get $bleed) (i32.const 0))
           (then
@@ -253,7 +261,7 @@
               (global.get $EVT_BLEED_TICK) (local.get $pid)
               (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
               (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
-              (i32.const 3) (local.get $bleed)
+              (i32.const 3) (i32.const 1)
             )
             (call $set_dirty (global.get $DIRTY_LOG))
           )

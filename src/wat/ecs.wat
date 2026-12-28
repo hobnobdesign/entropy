@@ -331,27 +331,28 @@
     (local.set $hp_bonus (i32.mul (local.get $tier) (i32.const 8)))
     (local.set $dmg_bonus (i32.mul (local.get $tier) (i32.const 2)))
 
-    ;; Classic guaranteed ruin encounters & living wildlife near starting Sector (0, 0)
+    ;; Classic guaranteed POI encounters & living wildlife near starting Sector (0, 0)
     (if (i32.and (i32.eqz (local.get $sx)) (i32.eqz (local.get $sy)))
       (then
-        ;; Armed Raiders in the three ruins (slot 2 = West Ruin Scavenger w/ Rusty Pipe)
+        ;; West Hamlet Home A: 1 Scavenger w/ Rusty Pipe (slot 2!)
         (local.set $id (call $ecs_spawn (i32.const 0) (i32.const 26) (i32.const 27) (global.get $KIND_SCAVENGER) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 45) (i32.const 90)  (i32.const 14)))
         (call $ecs_equip_raider (local.get $id) (i32.const 2) (i32.const 0)) ;; Rusty Pipe
-        (local.set $id (call $ecs_spawn (i32.const 0) (i32.const 39) (i32.const 28) (global.get $KIND_SCOUT)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 34) (i32.const 116) (i32.const 13)))
+        ;; North-East General Store (taken over by armed Bandit Squad!): Raider Scout + Brute!
+        (local.set $id (call $ecs_spawn (i32.const 0) (i32.const 39) (i32.const 27) (global.get $KIND_SCOUT)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 34) (i32.const 116) (i32.const 13)))
         (call $ecs_equip_raider (local.get $id) (i32.const 3) (i32.const 0)) ;; Scrap Crossbow!
-        (local.set $id (call $ecs_spawn (i32.const 0) (i32.const 30) (i32.const 38) (global.get $KIND_BRUTE)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 75) (i32.const 75)  (i32.const 19)))
+        (local.set $id (call $ecs_spawn (i32.const 0) (i32.const 37) (i32.const 26) (global.get $KIND_BRUTE)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 75) (i32.const 75)  (i32.const 19)))
         (call $ecs_equip_raider (local.get $id) (i32.const 13) (i32.const 0)) ;; Iron Cleaver!
 
-        ;; Peaceful grazing Forest Deer & Wild Hare visible near spawn meadow (non-hostile!)
-        (drop (call $ecs_spawn (i32.const 0) (i32.const 36) (i32.const 35) (global.get $KIND_DEER)  (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 32) (i32.const 120) (i32.const 6)))
-        (drop (call $ecs_spawn (i32.const 0) (i32.const 38) (i32.const 36) (global.get $KIND_DEER)  (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 32) (i32.const 120) (i32.const 6)))
+        ;; Peaceful grazing Forest Deer & Wild Hare on open plains near spawn & Farmstead
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 34) (i32.const 35) (global.get $KIND_DEER)  (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 32) (i32.const 120) (i32.const 6)))
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 35) (i32.const 42) (global.get $KIND_DEER)  (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 32) (i32.const 120) (i32.const 6)))
         (drop (call $ecs_spawn (i32.const 0) (i32.const 29) (i32.const 34) (global.get $KIND_HARE)  (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 14) (i32.const 135) (i32.const 2)))
-        ;; Calm Wild Bison pair grazing south-east (defensive if provoked or attacked by predators!)
-        (drop (call $ecs_spawn (i32.const 0) (i32.const 41) (i32.const 35) (global.get $KIND_BISON) (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 80) (i32.const 85)  (i32.const 16)))
-        (drop (call $ecs_spawn (i32.const 0) (i32.const 43) (i32.const 36) (global.get $KIND_BISON) (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 80) (i32.const 85)  (i32.const 16)))
+        ;; Calm Wild Bison pair grazing south-east plains (defensive if provoked or attacked by predators!)
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 43) (i32.const 35) (global.get $KIND_BISON) (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 80) (i32.const 85)  (i32.const 16)))
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 44) (i32.const 36) (global.get $KIND_BISON) (global.get $FACTION_WILDLIFE) (i32.const 0) (i32.const 80) (i32.const 85)  (i32.const 16)))
 
-        ;; Prowling Predators out in the wilderness fringes
-        (drop (call $ecs_spawn (i32.const 0) (i32.const 45) (i32.const 31) (global.get $KIND_WOLF)  (global.get $FACTION_PREDATOR) (global.get $EFLAG_HOSTILE) (i32.const 40) (i32.const 124) (i32.const 11)))
+        ;; Prowling Predators out in the dense forests & ridges
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 47) (i32.const 31) (global.get $KIND_WOLF)  (global.get $FACTION_PREDATOR) (global.get $EFLAG_HOSTILE) (i32.const 40) (i32.const 124) (i32.const 11)))
         (drop (call $ecs_spawn (i32.const 0) (i32.const 19) (i32.const 34) (global.get $KIND_BOAR)  (global.get $FACTION_PREDATOR) (global.get $EFLAG_HOSTILE) (i32.const 62) (i32.const 95)  (i32.const 15)))
         (drop (call $ecs_spawn (i32.const 0) (i32.const 46) (i32.const 18) (global.get $KIND_BEAR)  (global.get $FACTION_PREDATOR) (global.get $EFLAG_HOSTILE) (i32.const 96) (i32.const 82)  (i32.const 21)))
       )

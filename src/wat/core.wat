@@ -67,6 +67,9 @@
     (i32.store (global.get $HDR_HOVER_TERRAIN) (i32.const -1))
     (i32.store (global.get $HDR_HOVER_MOVE_COST) (i32.const 0))
     (i32.store (global.get $HDR_HOVER_WALL) (i32.const 0))
+    (i32.store (global.get $HDR_HOVER_ELEV) (i32.const 1))
+    (i32.store (global.get $HDR_NEAR_CAMPFIRE) (call $world_is_near_campfire (local.get $px) (local.get $py)))
+    (i32.store (global.get $HDR_NEAR_WATER)    (call $world_is_near_water (local.get $px) (local.get $py)))
 
     (if (i32.eqz (call $world_in_bounds (local.get $hx) (local.get $hy)))
       (then
@@ -96,6 +99,7 @@
         (i32.store (global.get $HDR_HOVER_TERRAIN) (call $world_tile_terrain (local.get $hx) (local.get $hy)))
         (i32.store (global.get $HDR_HOVER_MOVE_COST) (call $world_move_cost (local.get $hx) (local.get $hy)))
         (i32.store (global.get $HDR_HOVER_WALL) (call $world_tile_wall (local.get $hx) (local.get $hy)))
+        (i32.store (global.get $HDR_HOVER_ELEV) (call $world_tile_elev (local.get $hx) (local.get $hy)))
       )
     )
     (if (i32.eq (local.get $vis) (global.get $VIS_VISIBLE))
@@ -342,15 +346,15 @@
       )
     )
 
-    ;; Usage-based Athletics XP & Stamina spend (extra XP & stamina in Mud, mitigated by Mud Runner!)
+    ;; Usage-based Athletics XP & light hydration exertion (extra XP in Mud!)
     (if (i32.eq (call $world_tile_terrain (local.get $nx) (local.get $ny)) (global.get $TERRAIN_MUD))
       (then
         (call $skill_add_xp (global.get $SKILL_ATHLETICS) (i32.const 14))
-        (call $vitals_spend_stamina (select (i32.const 10) (i32.const 24) (call $has_perk (global.get $PERK_MUD_RUNNER))))
+        (call $vitals_exert_thirst (select (i32.const 2) (i32.const 5) (call $has_perk (global.get $PERK_MUD_RUNNER))))
       )
       (else
         (call $skill_add_xp (global.get $SKILL_ATHLETICS) (i32.const 6))
-        (call $vitals_spend_stamina (select (i32.const 4) (i32.const 8) (call $has_perk (global.get $PERK_MUD_RUNNER))))
+        (call $vitals_exert_thirst (i32.const 1))
       )
     )
 
@@ -493,7 +497,7 @@
     (i32.store (global.get $HDR_PLAYER_HP)      (global.get $PLAYER_DEFAULT_HP))
     (i32.store (global.get $HDR_PLAYER_MAX_HP)  (global.get $PLAYER_DEFAULT_HP))
     (i32.store (global.get $HDR_PLAYER_HUNGER)  (global.get $VITAL_MAX))
-    (i32.store (global.get $HDR_PLAYER_STAMINA) (global.get $VITAL_MAX))
+    (i32.store (global.get $HDR_PLAYER_THIRST)  (global.get $VITAL_MAX))
     (i32.store (global.get $HDR_PLAYER_BLEED)   (i32.const 0))
     (i32.store (global.get $HDR_PLAYER_X)       (i32.const 32))
     (i32.store (global.get $HDR_PLAYER_Y)       (i32.const 32))
@@ -639,33 +643,45 @@
                         )
                       )
                       (else
-                        ;; Standard A* click-to-move
-                        (local.set $plen
-                          (call $astar_find_path
-                            (local.get $px) (local.get $py)
-                            (local.get $arg0) (local.get $arg1)
-                            (global.get $ACTIVE_PATH_BASE)
-                          )
-                        )
-                        (if (i32.gt_s (local.get $plen) (i32.const 0))
+                        (if (i32.and
+                              (i32.eq (call $world_tile_terrain (local.get $arg0) (local.get $arg1)) (global.get $TERRAIN_WATER))
+                              (i32.le_s (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $arg0) (local.get $arg1)) (i32.const 1)))
                           (then
-                            (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (local.get $plen))
-                            (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
-                            (if (call $advance_one_path_step)
+                            ;; Adjacent Pond Water clicked -> fill empty Water Vessel with Dirty Pond Water!
+                            (if (call $cmd_collect_water (local.get $arg0) (local.get $arg1))
                               (then (local.set $need_repack (i32.const 1)))
                             )
                           )
                           (else
-                            (if (i32.lt_s (local.get $plen) (i32.const 0))
+                            ;; Standard A* click-to-move
+                            (local.set $plen
+                              (call $astar_find_path
+                                (local.get $px) (local.get $py)
+                                (local.get $arg0) (local.get $arg1)
+                                (global.get $ACTIVE_PATH_BASE)
+                              )
+                            )
+                            (if (i32.gt_s (local.get $plen) (i32.const 0))
                               (then
-                                (call $push_event
-                                  (global.get $EVT_PATH_BLOCKED)
-                                  (i32.load (global.get $HDR_PLAYER_ID))
-                                  (local.get $px) (local.get $py)
-                                  (local.get $arg0) (local.get $arg1)
-                                  (i32.const 0) (i32.const 0)
+                                (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (local.get $plen))
+                                (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
+                                (if (call $advance_one_path_step)
+                                  (then (local.set $need_repack (i32.const 1)))
                                 )
-                                (call $set_dirty (i32.or (global.get $DIRTY_HEADER) (global.get $DIRTY_LOG)))
+                              )
+                              (else
+                                (if (i32.lt_s (local.get $plen) (i32.const 0))
+                                  (then
+                                    (call $push_event
+                                      (global.get $EVT_PATH_BLOCKED)
+                                      (i32.load (global.get $HDR_PLAYER_ID))
+                                      (local.get $px) (local.get $py)
+                                      (local.get $arg0) (local.get $arg1)
+                                      (i32.const 0) (i32.const 0)
+                                    )
+                                    (call $set_dirty (i32.or (global.get $DIRTY_HEADER) (global.get $DIRTY_LOG)))
+                                  )
+                                )
                               )
                             )
                           )
@@ -802,6 +818,20 @@
             (if (i32.eq (local.get $type) (global.get $CMD_UNLOCK_PERK))
               (then
                 (if (call $cmd_unlock_perk (local.get $arg0))
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+            (if (i32.eq (local.get $type) (global.get $CMD_COLLECT_WATER))
+              (then
+                (if (call $cmd_collect_water (local.get $arg0) (local.get $arg1))
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+            (if (i32.eq (local.get $type) (global.get $CMD_REPAIR_ITEM))
+              (then
+                (if (call $cmd_repair_item (local.get $arg0))
                   (then (local.set $need_repack (i32.const 1)))
                 )
               )

@@ -37,6 +37,14 @@ const ICONS = {
   17: `<svg viewBox="0 0 28 28"><path d="M8 5l4 3h4l4-3 2 5-3 4 3 6-4 3-4-2-4 2-4-3 3-6-3-4 2-5z" fill="#9c6c42" stroke="#182026" stroke-width="1.5"/><path d="M10 11c2 2 6 2 8 0M11 17c2 1 4 1 6 0" stroke="#754c29" stroke-width="1.3" fill="none"/></svg>`,
   // 18: Roasted Meat
   18: `<svg viewBox="0 0 28 28"><path d="M5 17c0-5 5-10 11-10 4 0 6 3 6 7 0 5-5 10-11 10-4 0-6-3-6-7z" fill="#8f4522" stroke="#182026" stroke-width="1.5"/><path d="M10 12l5 5M13 10l5 5M8 15l5 5" stroke="#47200e" stroke-width="1.5" stroke-linecap="round"/><path d="M19 9l4-3" stroke="#eee6d5" stroke-width="2.6" stroke-linecap="round"/></svg>`,
+  // 19: Empty Water Vessel
+  19: `<svg viewBox="0 0 28 28"><rect x="11" y="4" width="6" height="4" rx="1" fill="#8b6239" stroke="#182026" stroke-width="1.4"/><path d="M9 8h10l3 5v8c0 2-2 3-8 3s-8-1-8-3v-8l3-5z" fill="#9eaeb8" stroke="#182026" stroke-width="1.5"/><path d="M9 14h10" stroke="#5d6f7a" stroke-width="1.4" stroke-dasharray="2 2"/></svg>`,
+  // 20: Dirty Pond Water
+  20: `<svg viewBox="0 0 28 28"><rect x="11" y="4" width="6" height="4" rx="1" fill="#8b6239" stroke="#182026" stroke-width="1.4"/><path d="M9 8h10l3 5v8c0 2-2 3-8 3s-8-1-8-3v-8l3-5z" fill="#7a8c62" stroke="#182026" stroke-width="1.5"/><path d="M7 15c3-2 5 2 8 0s4 1 6 0v6c0 1.5-2 2.5-7 2.5S7 22.5 7 21v-6z" fill="#5d6e3b"/><circle cx="12" cy="18" r="1.2" fill="#3b4722"/><circle cx="17" cy="19" r="1" fill="#3b4722"/></svg>`,
+  // 21: Clean Water
+  21: `<svg viewBox="0 0 28 28"><rect x="11" y="4" width="6" height="4" rx="1" fill="#8b6239" stroke="#182026" stroke-width="1.4"/><path d="M9 8h10l3 5v8c0 2-2 3-8 3s-8-1-8-3v-8l3-5z" fill="#7fc8e8" stroke="#182026" stroke-width="1.5"/><path d="M7 14c3-2 5 2 8 0s4 1 6 0v7c0 1.5-2 2.5-7 2.5S7 22.5 7 21v-7z" fill="#2da7e0"/><path d="M10 12l2-2" stroke="#e8fbff" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  // 0: Campfire icon (for Build Campfire recipe!)
+  0: `<svg viewBox="0 0 28 28"><path d="M6 22l16-6M6 16l16 6" stroke="#7d4f28" stroke-width="3" stroke-linecap="round"/><path d="M14 4c3 4 6 7 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 0 2 1 3 2 3-1-3 0-5 1-7z" fill="#f57c24" stroke="#182026" stroke-width="1.2"/><path d="M14 10c2 2.5 3 4 3 6a3 3 0 0 1-6 0c0-2 1.5-3.5 3-6z" fill="#ffe169"/></svg>`,
 };
 
 const FALLBACK_ICON = `<svg viewBox="0 0 28 28"><rect x="5" y="5" width="18" height="18" rx="3" fill="#6b7f8c" stroke="#182026" stroke-width="1.5"/></svg>`;

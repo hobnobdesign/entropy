@@ -32,10 +32,10 @@ const MAX_ENTITIES = 128;
 
 // Static Data Tables (packed by JS from data/*.json at boot)
 const ITEM_DEF_MAX = 64;
-const ITEM_DEF_STRIDE = 44; // 11 x i32: id, tags, weight, dmg, range, ap, heal, hunger, cap_bonus, max_stack, vis_model
+const ITEM_DEF_STRIDE = 52; // 13 x i32: id, tags, weight, dmg, range, ap, heal, hunger, thirst, max_dur, cap_bonus, max_stack, vis_model
 
 const RECIPE_DEF_MAX = 64;
-const RECIPE_DEF_STRIDE = 32; // 8 x i32
+const RECIPE_DEF_STRIDE = 36; // 9 x i32 (+ flags: e.g. RFLAG_NEEDS_FIRE, RFLAG_PLACES_FIRE)
 
 // Runtime Item Instances
 const MAX_ITEMS = 512;
@@ -127,7 +127,7 @@ export const SCHEMA = {
   TOTAL_BYTES,
 
   ABI_MAGIC: 0x454E5452, // "ENTR"
-  ABI_VERSION: 7,
+  ABI_VERSION: 8,
 
   CHUNK_SIZE,
   WORLD_CHUNKS_X,
@@ -266,20 +266,23 @@ export const SCHEMA = {
   HDR_HOVER_MOVE_COST:    172,
   HDR_HOVER_WALL:         176,
 
-  // Phase 4: Survival Vitals, Skills, Perks & Open-World Sectors
+  // Phase 4/5: Survival Vitals, Skills, Perks & Open-World Sectors
   HDR_WORLD_SEED:         180,
   HDR_SECTOR_X:           184,
   HDR_SECTOR_Y:           188,
   HDR_PLAYER_HUNGER:      192, // 0..1000 (1000 = 100% full)
-  HDR_PLAYER_STAMINA:     196, // 0..1000 (1000 = 100% rested)
+  HDR_PLAYER_THIRST:      196, // 0..1000 (1000 = 100% hydrated)
   HDR_PLAYER_BLEED:       200, // remaining bleed ticks (0 = healthy)
-  HDR_BLEED_ACCUM:        204, // tick accumulator for bleed/hunger pulses
+  HDR_BLEED_ACCUM:        204, // tick accumulator for bleed/hunger/thirst pulses
   HDR_SKILL_POINTS:       208,
   HDR_PERK_MASK:          212, // bitmask of unlocked perks (0..7)
   HDR_SKILL_LVL_BASE:     216, // 4 x i32: [Athletics, Melee, Marksmanship, Survival] (bytes 216..231)
   HDR_SKILL_XP_BASE:      232, // 4 x i32: current XP per skill (bytes 232..247)
+  HDR_NEAR_CAMPFIRE:      248, // 1 if player is within 2 tiles of a lit campfire
+  HDR_NEAR_WATER:         252, // 1 if player is adjacent to a water tile
+  HDR_HOVER_ELEV:         256, // elevation (0..3) of hovered tile
 
-  // ItemDef field byte offsets (stride 44 = 11 x i32)
+  // ItemDef field byte offsets (stride 52 = 13 x i32)
   IDEF_OFF_ID:        0,
   IDEF_OFF_TAGS:      4,
   IDEF_OFF_WEIGHT:    8,
@@ -288,11 +291,13 @@ export const SCHEMA = {
   IDEF_OFF_AP_COST:   20,
   IDEF_OFF_HEAL:      24,
   IDEF_OFF_HUNGER:    28,
-  IDEF_OFF_CAP_BONUS: 32,
-  IDEF_OFF_MAX_STACK: 36,
-  IDEF_OFF_VIS_MODEL: 40,
+  IDEF_OFF_THIRST:    32,
+  IDEF_OFF_MAX_DUR:   36, // >0: weapon durability hits OR perishable food ticks! 0 = indestructible/non-perishable
+  IDEF_OFF_CAP_BONUS: 40,
+  IDEF_OFF_MAX_STACK: 44,
+  IDEF_OFF_VIS_MODEL: 48,
 
-  // RecipeDef field byte offsets (stride 32 = 8 x i32)
+  // RecipeDef field byte offsets (stride 36 = 9 x i32)
   RDEF_OFF_ID:         0,
   RDEF_OFF_OUT_DEF_ID: 4,
   RDEF_OFF_AP_COST:    8,
@@ -301,6 +306,11 @@ export const SCHEMA = {
   RDEF_OFF_REQ_TAG2:   20,
   RDEF_OFF_REQ_CNT2:   24,
   RDEF_OFF_TOOL_TAG:   28,
+  RDEF_OFF_FLAGS:      32,
+
+  // Recipe flags
+  RFLAG_NEEDS_FIRE:  1 << 0, // Must stand within 2 tiles of a lit Campfire
+  RFLAG_PLACES_FIRE: 1 << 1, // Places a lit Campfire prop onto an adjacent walkable tile!
 
   // Item Instance field byte offsets (stride 16)
   ITEM_OFF_DEF_ID:   0,
@@ -338,6 +348,10 @@ export const SCHEMA = {
   TAG_TOOL:          1 << 11,
   TAG_HERB:          1 << 12,
   TAG_FOOD:          1 << 13,
+  TAG_WATER_VESSEL:  1 << 14, // Empty container that can collect pond water (Waterskin / Scrap Canteen)
+  TAG_WATER_DIRTY:   1 << 15, // Unpurified pond water (purify at Campfire!)
+  TAG_WATER_CLEAN:   1 << 16, // Purified safe drinking water
+  TAG_PERISHABLE:    1 << 17, // Food whose dur ticks down with world_tick until spoiled!
 
   // Skill IDs
   SKILL_ATHLETICS: 0,
@@ -407,10 +421,13 @@ export const SCHEMA = {
   WALL_STONE:       1,
   WALL_RUIN_PILLAR: 2,
   WALL_TREE:        3,
+  WALL_CAMPFIRE:    4,
 
-  // Tile flags bitmask
+  // Tile flags bitmask (bits 4..5 encode elevation 0..3: 0=Valley, 1=Plains, 2=Hill, 3=Ridge)
   TFLAG_IMPASSABLE: 1 << 0,
   TFLAG_BLOCKS_LOS: 1 << 1,
+  TFLAG_ELEV_SHIFT: 4,
+  TFLAG_ELEV_MASK:  3 << 4,
 
   // Visibility states
   VIS_UNSEEN:   0,
@@ -502,8 +519,10 @@ export const SCHEMA = {
   CMD_USE_ITEM:     12,
   CMD_STASH_ITEM:   13,
   CMD_CRAFT_RECIPE: 14,
-  CMD_PICKUP_ALL:   15,
-  CMD_UNLOCK_PERK:  16, // arg0 = perk_id (0..7)
+  CMD_PICKUP_ALL:    15,
+  CMD_UNLOCK_PERK:   16, // arg0 = perk_id (0..7)
+  CMD_COLLECT_WATER: 17, // arg0 = tx, arg1 = ty (or -1 to auto-find adjacent water)
+  CMD_REPAIR_ITEM:   18, // arg0 = item_id
 
   // Event types (WASM -> JS)
   EVT_NONE:              0,
@@ -519,15 +538,20 @@ export const SCHEMA = {
   EVT_ENTITY_DIED:       10,
   EVT_ITEM_PICKED:       11,
   EVT_ITEM_EQUIPPED:     12,
-  EVT_HEAL:              13, // value=hp_gained, flags=(hunger_gained<<16)|(bleed_cured?1:0)
+  EVT_HEAL:              13, // value=hp_gained, flags=(hunger_add<<16)|(thirst_add<<8)|(bleed_cured?1:0)
   EVT_CRAFTED:           14,
   EVT_OVERBURDENED:      15,
   EVT_CRAFT_FAILED:      16,
   EVT_TREE_CHOPPED:      17,
   EVT_LEVEL_UP:          18, // value=skill_id, flags=new_level
   EVT_PERK_UNLOCKED:     19, // value=perk_id
-  EVT_BLEED_TICK:        20, // value=bleed_dmg, flags=remaining_bleed
+  EVT_BLEED_TICK:        20, // value=dmg, flags=cause (0=starve, 1=bleed, 2=dehydrate)
   EVT_SECTOR_CHANGED:    21, // x0=new_sector_x, y0=new_sector_y, x1=new_px, y1=new_py
+  EVT_WATER_COLLECTED:   22, // x0=wx, y0=wy, value=dirty_def_id
+  EVT_CAMPFIRE_LIT:      23, // x0=fx, y0=fy
+  EVT_ITEM_BROKEN:       24, // value=def_id
+  EVT_ITEM_SPOILED:      25, // value=def_id
+  EVT_ITEM_REPAIRED:     26, // value=def_id, flags=new_dur
 
   // Sprite IDs
   SPRITE_TILE_DIAMOND:     0,
@@ -542,6 +566,7 @@ export const SCHEMA = {
   SPRITE_CORPSE:           9,
   SPRITE_ANIMAL_PREDATOR:  10,
   SPRITE_ANIMAL_WILDLIFE:  11,
+  SPRITE_CAMPFIRE:         12,
 };
 
 export const ARENAS = [

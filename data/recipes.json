@@ -9,6 +9,7 @@
     "reqTag2": null,
     "reqCount2": 0,
     "toolTag": null,
+    "flags": [],
     "desc": "Wrap 2x [CLOTH] into a sterile bandage (+30 HP, stops bleeding)."
   },
   {
@@ -21,6 +22,7 @@
     "reqTag2": "CLOTH",
     "reqCount2": 1,
     "toolTag": null,
+    "flags": [],
     "desc": "Crush [HERB] into [CLOTH] for potent healing (+48 HP, stops bleeding)."
   },
   {
@@ -33,7 +35,8 @@
     "reqTag2": null,
     "reqCount2": 0,
     "toolTag": null,
-    "desc": "Bundle 2x [HERB] into a hearty meal (+42 Hunger, +12 HP)."
+    "flags": [],
+    "desc": "Bundle 2x [HERB] into a hearty meal (+42 Food, +12 HP)."
   },
   {
     "id": 4,
@@ -45,6 +48,7 @@
     "reqTag2": "CORDAGE",
     "reqCount2": 1,
     "toolTag": null,
+    "flags": [],
     "desc": "Bind [METAL] with [CORDAGE] into a sharp blade & tool."
   },
   {
@@ -57,6 +61,7 @@
     "reqTag2": "METAL",
     "reqCount2": 1,
     "toolTag": "SHARP",
+    "flags": [],
     "desc": "Carve [WOOD] and lash [METAL] tip using any [SHARP] tool."
   },
   {
@@ -69,6 +74,7 @@
     "reqTag2": "CORDAGE",
     "reqCount2": 1,
     "toolTag": "SHARP",
+    "flags": [],
     "desc": "Shape 2x [WOOD] + [CORDAGE] with any [SHARP] tool."
   },
   {
@@ -81,6 +87,7 @@
     "reqTag2": "WOOD",
     "reqCount2": 1,
     "toolTag": "TOOL",
+    "flags": [],
     "desc": "Assemble 2x [METAL] + 1x [WOOD] using any [TOOL] (e.g., Scrap Knife)."
   },
   {
@@ -93,18 +100,72 @@
     "reqTag2": null,
     "reqCount2": 0,
     "toolTag": "SHARP",
+    "flags": [],
     "desc": "Stitch 3x [CLOTH] using any [SHARP] tool (+100 carry cap)."
   },
   {
     "id": 9,
     "name": "Roasted Meat",
     "outputDefId": 18,
-    "apCost": 90,
+    "apCost": 85,
     "reqTag1": "FOOD",
     "reqCount1": 1,
-    "reqTag2": "WOOD",
-    "reqCount2": 1,
+    "reqTag2": null,
+    "reqCount2": 0,
     "toolTag": null,
-    "desc": "Sear 1x [FOOD] over 1x [WOOD] fuel (+65 Hunger, +22 HP)."
+    "flags": ["NEEDS_FIRE"],
+    "desc": "Sear 1x [FOOD] beside a lit Campfire (+65 Food, +22 HP, stays fresh longer)."
+  },
+  {
+    "id": 10,
+    "name": "Water Vessel (Hide)",
+    "outputDefId": 19,
+    "apCost": 110,
+    "reqTag1": "CLOTH",
+    "reqCount1": 2,
+    "reqTag2": null,
+    "reqCount2": 0,
+    "toolTag": "SHARP",
+    "flags": [],
+    "desc": "Stitch a waterproof waterskin from 2x [CLOTH]/Hide to collect pond water."
+  },
+  {
+    "id": 11,
+    "name": "Water Vessel (Metal)",
+    "outputDefId": 19,
+    "apCost": 110,
+    "reqTag1": "METAL",
+    "reqCount1": 1,
+    "reqTag2": null,
+    "reqCount2": 0,
+    "toolTag": "TOOL",
+    "flags": [],
+    "desc": "Hammer a sturdy tin canteen from 1x [METAL] to collect pond water."
+  },
+  {
+    "id": 12,
+    "name": "Build Campfire",
+    "outputDefId": 0,
+    "apCost": 100,
+    "reqTag1": "WOOD",
+    "reqCount1": 2,
+    "reqTag2": null,
+    "reqCount2": 0,
+    "toolTag": null,
+    "flags": ["PLACES_FIRE"],
+    "desc": "Stack 2x [WOOD] and light a Campfire nearby to purify water & roast meat."
+  },
+  {
+    "id": 13,
+    "name": "Purify Water",
+    "outputDefId": 21,
+    "apCost": 70,
+    "reqTag1": "WATER_DIRTY",
+    "reqCount1": 1,
+    "reqTag2": null,
+    "reqCount2": 0,
+    "toolTag": null,
+    "flags": ["NEEDS_FIRE"],
+    "desc": "Boil Dirty Pond Water at a lit Campfire into safe Clean Water (+58 Water)."
   }
 ]

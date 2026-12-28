@@ -117,7 +117,7 @@ test("init packs static data, spawns starter kit & ground loot, computes FOV and
   assert.equal(sim.readHdr(LAYOUT.HDR_ITEM_DEF_COUNT), ITEMS_DATA.length);
   assert.equal(sim.readHdr(LAYOUT.HDR_RECIPE_DEF_COUNT), RECIPES_DATA.length);
   assert.ok(sim.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM) > 0, "Expected starter Scrap Knife equipped");
-  assert.ok(sim.readHdr(LAYOUT.HDR_ITEM_COUNT) >= 35, "Expected starter kit + ground loot");
+  assert.ok(sim.readHdr(LAYOUT.HDR_ITEM_COUNT) >= 24 && sim.readHdr(LAYOUT.HDR_ITEM_COUNT) <= 45, "Expected curated POI loot without forest clutter");
 
   // Starter kit Cloth Rags x2 must be merged into a single stack of qty=2!
   const rags = sim.readAllItems().filter((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 6);
@@ -697,14 +697,172 @@ test("ecosystem spawns hostile predators & non-hostile wildlife with working fle
   assert.equal(sim.exports.ent_ai_state(bisonId), LAYOUT.AI_CHASE);
 });
 
-test("roasting food over firewood crafts Roasted Meat (Recipe 9)", async () => {
+test("full water survival loop: craft Water Vessel, collect Dirty Pond Water, build Campfire, Purify & Drink", async () => {
   const sim = await loadSim();
   sim.exports.init(1337);
 
-  // Starter kit includes Canned Rations (FOOD) + Wooden Branch (WOOD) -> Recipe 9: Roasted Meat!
-  assert.equal(sim.exports.can_craft_recipe(9), 1, "Should be able to craft Roasted Meat with starter food + wood");
+  // 1. Thirst starts full (1000) and drains over world ticks
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_THIRST), LAYOUT.VITAL_MAX);
+  sim.queueCommand(LAYOUT.CMD_WAIT);
+  sim.exports.step();
+  sim.queueCommand(LAYOUT.CMD_WAIT);
+  sim.exports.step();
+  assert.ok(sim.readHdr(LAYOUT.HDR_PLAYER_THIRST) < LAYOUT.VITAL_MAX, "Thirst must drain as world_tick advances");
+
+  // 2. Craft Water Vessel (Hide) (Recipe 10: 2x CLOTH + SHARP) using starter Cloth Rags x2 & Scrap Knife
+  assert.equal(sim.exports.can_craft_recipe(10), 1, "Should craft Water Vessel from starter Cloth Rags + Knife");
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 10);
+  sim.exports.step();
+  const vessel = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 19);
+  assert.ok(vessel, "Crafted Water Vessel (defId=19) must appear in inventory");
+
+  // 3. Find a passable tile adjacent to the Valley Pond and collect Dirty Pond Water!
+  let pondTile = null;
+  let bankTile = null;
+  for (let y = 33; y <= 41 && !bankTile; y++) {
+    for (let x = 33; x <= 42 && !bankTile; x++) {
+      if (sim.exports.world_tile_terrain(x, y) === LAYOUT.TERRAIN_WATER) {
+        for (const [dx, dy] of [[0,-1],[-1,0],[1,0],[0,1]]) {
+          if (sim.exports.world_is_passable(x + dx, y + dy)) {
+            pondTile = { x, y };
+            bankTile = { x: x + dx, y: y + dy };
+            break;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(pondTile && bankTile, "Expected Valley Pond with walkable bank near spawn");
+
+  // Walk to the pond bank (keep HP topped up in case the Bandit General Store Crossbow Scout takes potshots!)
+  for (let iter = 0; iter < 15; iter++) {
+    sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_PLAYER_HP, 100, true);
+    sim.view.setInt16(LAYOUT.ENT_HP_BASE + 2, 100, true);
+    if (sim.readHdr(LAYOUT.HDR_PLAYER_X) === bankTile.x && sim.readHdr(LAYOUT.HDR_PLAYER_Y) === bankTile.y) break;
+    sim.queueCommand(LAYOUT.CMD_CLICK_TILE, bankTile.x, bankTile.y);
+    sim.exports.step();
+    for (let s = 0; s < 8; s++) {
+      sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_PLAYER_HP, 100, true);
+      sim.view.setInt16(LAYOUT.ENT_HP_BASE + 2, 100, true);
+      if (sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_IDX) >= sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_LEN)) break;
+      sim.queueCommand(LAYOUT.CMD_STEP_PATH);
+      sim.exports.step();
+    }
+  }
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_X), bankTile.x);
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_Y), bankTile.y);
+
+  // Click adjacent water tile to collect Dirty Pond Water (defId=20)
+  sim.queueCommand(LAYOUT.CMD_CLICK_TILE, pondTile.x, pondTile.y);
+  sim.exports.step();
+  const dirtyWater = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 20);
+  assert.ok(dirtyWater, "Clicking adjacent pond with Water Vessel must yield Dirty Pond Water (defId=20)");
+
+  // 4. Purify Water (Recipe 13) & Roasted Meat (Recipe 9) MUST be blocked until a Campfire is built!
+  assert.equal(sim.exports.can_craft_recipe(13), 0, "Cannot purify water without a nearby Campfire");
+  assert.equal(sim.exports.can_craft_recipe(9), 0, "Cannot roast meat without a nearby Campfire");
+
+  // Give starter Wooden Branch +1 (total 2 WOOD) and craft Build Campfire (Recipe 12)
+  const branch = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 4);
+  sim.view.setInt16(LAYOUT.ITEMS_BASE + branch.id * LAYOUT.ITEM_INST_STRIDE + LAYOUT.ITEM_OFF_QTY, 2, true);
+  assert.equal(sim.exports.can_craft_recipe(12), 1, "Should be able to build Campfire with 2x WOOD");
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 12);
+  sim.exports.step();
+  assert.equal(sim.exports.world_is_near_campfire(bankTile.x, bankTile.y), 1, "Lit Campfire must be placed nearby");
+
+  // 5. Purify Water (Recipe 13) & Roast Meat (Recipe 9) now unlock beside the Campfire!
+  assert.equal(sim.exports.can_craft_recipe(13), 1, "Purify Water must unlock beside lit Campfire");
+  assert.equal(sim.exports.can_craft_recipe(9), 1, "Roasted Meat must unlock beside lit Campfire");
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 13);
+  sim.exports.step();
+  const cleanWater = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 21);
+  assert.ok(cleanWater, "Purify Water must produce Clean Water (defId=21)");
+
+  // 6. Drink Clean Water -> restores Thirst AND returns empty Water Vessel (defId=19)!
+  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_PLAYER_THIRST, 300, true);
+  sim.queueCommand(LAYOUT.CMD_USE_ITEM, cleanWater.id);
+  sim.exports.step();
+  assert.ok(sim.readHdr(LAYOUT.HDR_PLAYER_THIRST) >= 850, "Drinking Clean Water must restore Thirst");
+  assert.ok(
+    sim.readAllItems().some((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 19),
+    "Drinking water must return your reusable empty Water Vessel"
+  );
+
+  // Also roast starter food over the Campfire -> Roasted Meat (defId=18)
   sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 9);
   sim.exports.step();
-  const roast = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 18);
-  assert.ok(roast, "Crafted Roasted Meat (defId=18) must appear in inventory");
+  assert.ok(
+    sim.readAllItems().some((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 18),
+    "Roasted Meat (defId=18) must craft beside Campfire"
+  );
+});
+
+test("weapon durability wears down on use and CMD_REPAIR_ITEM restores it; perishable food expires while cans do not", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  const knifeId = sim.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM);
+  const knifeAddr = LAYOUT.ITEMS_BASE + knifeId * LAYOUT.ITEM_INST_STRIDE;
+  const maxDur = sim.view.getInt16(knifeAddr + LAYOUT.ITEM_OFF_MAX_DUR, true);
+  assert.equal(maxDur, 38, "Scrap Knife should initialize with maxDur=38 from items.json");
+
+  // Simulate weapon wear down to 10/38 and repair using starter Wooden Branch!
+  sim.view.setInt16(knifeAddr + LAYOUT.ITEM_OFF_DUR, 10, true);
+  sim.queueCommand(LAYOUT.CMD_REPAIR_ITEM, knifeId);
+  sim.exports.step();
+  const repairedDur = sim.view.getInt16(knifeAddr + LAYOUT.ITEM_OFF_DUR, true);
+  assert.ok(repairedDur > 10 && repairedDur <= maxDur, `Repair must restore durability (${repairedDur}/${maxDur})`);
+
+  // Pick up adjacent perishable Wild Herbs (31, 32) and verify freshness ticks down while Canned Rations (maxDur=0) never expire!
+  const herbs = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_GROUND && it.defId === 9 && it.x === 31 && it.y === 32);
+  sim.queueCommand(LAYOUT.CMD_PICKUP_ITEM, herbs.id);
+  sim.exports.step();
+  const hAddr = LAYOUT.ITEMS_BASE + herbs.id * LAYOUT.ITEM_INST_STRIDE;
+  const hDurBefore = sim.view.getInt16(hAddr + LAYOUT.ITEM_OFF_DUR, true);
+  assert.ok(hDurBefore > 0, "Perishable Wild Herbs must track freshness dur");
+
+  sim.queueCommand(LAYOUT.CMD_WAIT);
+  sim.exports.step();
+  const hDurAfter = sim.view.getInt16(hAddr + LAYOUT.ITEM_OFF_DUR, true);
+  assert.ok(hDurAfter < hDurBefore, `Perishable freshness must decay over ticks (${hDurBefore} -> ${hDurAfter})`);
+
+  // Force near-expiration (dur=50) and wait -> must spoil and emit EVT_ITEM_SPOILED while Canned Rations stay intact!
+  sim.view.setInt16(hAddr + LAYOUT.ITEM_OFF_DUR, 50, true);
+  sim.queueCommand(LAYOUT.CMD_WAIT);
+  sim.exports.step();
+  const events = sim.readEvents();
+  assert.ok(events.some((e) => e.type === LAYOUT.EVT_ITEM_SPOILED && e.value === 9), "Expired herbs must emit EVT_ITEM_SPOILED");
+  assert.ok(
+    sim.readAllItems().some((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 14),
+    "Canned Rations must never expire"
+  );
+});
+
+test("world generation creates real terrain elevation (valleys, plains, hills) and contextual POI loot inside structures", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  const elevSeen = new Set();
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 64; x++) {
+      elevSeen.add(sim.exports.world_tile_elev(x, y));
+    }
+  }
+  assert.ok(elevSeen.has(0), "Expected Valley elevation (0)");
+  assert.ok(elevSeen.has(1), "Expected Plains elevation (1)");
+  assert.ok(elevSeen.has(2), "Expected Hill elevation (2)");
+
+  // Bandit-Held General Store (35..42, 24..29) must contain Canned Rations & Clean Water inside its walls!
+  const storeItems = sim.readAllItems().filter(
+    (it) => it.loc === LAYOUT.ILOC_GROUND && it.x >= 35 && it.x <= 42 && it.y >= 24 && it.y <= 29
+  );
+  assert.ok(storeItems.some((it) => it.defId === 14), "General Store must contain Canned Rations");
+  assert.ok(storeItems.some((it) => it.defId === 21), "General Store must contain Clean Water");
+
+  // Isolated Farmstead (23..30, 36..41) must contain Rusty Pipe, Animal Hide & Raw Meat inside its walls!
+  const farmItems = sim.readAllItems().filter(
+    (it) => it.loc === LAYOUT.ILOC_GROUND && it.x >= 23 && it.x <= 30 && it.y >= 36 && it.y <= 41
+  );
+  assert.ok(farmItems.some((it) => it.defId === 2), "Farmstead must contain Rusty Pipe");
+  assert.ok(farmItems.some((it) => it.defId === 17), "Farmstead must contain Animal Hide");
 });

@@ -32,8 +32,8 @@
       </div>
 
       <div class="bar-widget mini-bar">
-        <div class="bar-label"><span>Stam</span><strong id="stat-stamina">100%</strong></div>
-        <div class="bar-track"><div id="stamina-bar-fill" class="bar-fill stamina"></div></div>
+        <div class="bar-label"><span>Water</span><strong id="stat-thirst">100%</strong></div>
+        <div class="bar-track"><div id="thirst-bar-fill" class="bar-fill water"></div></div>
       </div>
 
       <div class="bar-widget ap-widget">
@@ -55,6 +55,7 @@
     </div>
 
     <div class="controls">
+      <button id="btn-water" class="hidden" type="button" title="Fill empty Water Vessel from adjacent pond">Fill Water</button>
       <button id="btn-pickup" type="button">Loot [G]</button>
       <button id="btn-inv" type="button">Inv (I)</button>
       <button id="btn-craft" type="button">Craft (B)</button>
@@ -105,6 +106,7 @@
   </aside>
 
   <div id="cursor-badge" class="cursor-badge hidden"></div>
+  <div id="item-tooltip" class="panel item-tooltip hidden"></div>
 
   <div id="gameover-banner" class="panel hidden">
     <h2>YOU HAVE FALLEN</h2>
@@ -121,7 +123,7 @@
   </aside>
 
   <footer id="hud-help" class="panel">
-    Click: walk / fight / chop trees &nbsp;|&nbsp; I: Inventory &nbsp;|&nbsp; B: Craft (open both!) &nbsp;|&nbsp; K: Skill Tree &nbsp;|&nbsp; G: Loot All &nbsp;|&nbsp; F: Shoot &nbsp;|&nbsp; F5/F9: Save/Load &nbsp;|&nbsp; Walk to map edge to enter new Sector
+    Click: walk / fight / chop trees / scoop pond water &nbsp;|&nbsp; I: Inventory &nbsp;|&nbsp; B: Craft (Water Vessel &amp; Campfire!) &nbsp;|&nbsp; K: Skills &nbsp;|&nbsp; G: Loot All &nbsp;|&nbsp; F: Shoot &nbsp;|&nbsp; F5/F9: Save/Load
   </footer>
 
   <script type="module" src="/main.js"></script>

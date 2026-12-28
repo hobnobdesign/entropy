@@ -29,6 +29,7 @@ out vec2 vLocal;
 out vec3 vColor;
 out float vVis;
 out float vSprite;
+out float vElev;
 
 void main() {
   float wx = aTransform.x;
@@ -36,15 +37,25 @@ void main() {
   float lz = aTransform.z;
   float sprite = aTransform.w;
 
+  float elev = floor(lz + 0.001);
+  float subZ = lz - elev;
+  float elevPx = (elev - 1.0) * 6.5;
+
   float px = (wx - wy) * uIso.x;
-  float py = (wx + wy) * uIso.y;
+  float py = (wx + wy) * uIso.y - elevPx;
 
   vec2 size = vec2(uIso.x * 2.0, uIso.y * 2.0);
   vec2 offset = vec2(0.0, 0.0);
 
-  if (sprite > 0.5 && sprite < 1.5) {
+  if (sprite < 0.5) {
+    // 0: Terrain tile with 2.5D beveled earth/rock skirt when elevated (elev > 0)!
+    if (elev > 0.5) {
+      size = vec2(uIso.x * 2.0, uIso.y * 2.72);
+      offset = vec2(0.0, uIso.y * 0.36);
+    }
+  } else if (sprite > 0.5 && sprite < 1.5) {
     // 1: Player (extra width so held spears, rifles, crossbows & backpack render cleanly)
-    float hop = max(0.0, lz - 0.45) * uIso.z;
+    float hop = max(0.0, subZ - 0.45) * uIso.z;
     size = vec2(uIso.x * 1.48, uIso.y * 2.65);
     offset = vec2(0.0, -uIso.y * 0.92 - hop);
   } else if (sprite > 2.5 && sprite < 3.5) {
@@ -56,11 +67,11 @@ void main() {
     size = vec2(uIso.x * 1.65, uIso.y * 4.2);
     offset = vec2(0.0, -uIso.y * 1.15);
   } else if (sprite > 4.5 && sprite < 5.5) {
-    // 5: Grounded Path Step / Turn Boundary / Destination Marker (full tile diamond space)
+    // 5: Grounded Path Step / Turn Boundary / Destination Marker
     size = vec2(uIso.x * 1.85, uIso.y * 1.85);
   } else if (sprite > 5.5 && sprite < 6.5) {
     // 6: Armed Hostile Raider + Visually Held Weapon + HP bar
-    float hop = max(0.0, lz - 0.45) * uIso.z;
+    float hop = max(0.0, subZ - 0.45) * uIso.z;
     size = vec2(uIso.x * 1.48, uIso.y * 2.85);
     offset = vec2(0.0, -uIso.y * 0.96 - hop);
   } else if (sprite > 6.5 && sprite < 7.5) {
@@ -77,18 +88,22 @@ void main() {
     offset = vec2(0.0, -uIso.y * 0.05);
   } else if (sprite > 9.5 && sprite < 10.5) {
     // 10: Hostile Predator (0=Wolf, 1=Boar, 2=Grizzly Bear)
-    float hop = max(0.0, lz - 0.45) * uIso.z;
+    float hop = max(0.0, subZ - 0.45) * uIso.z;
     float sub = floor(aColorVis.a);
     float scale = (sub > 1.5) ? 1.26 : ((sub > 0.5) ? 0.96 : 0.94);
     size = vec2(uIso.x * 1.42 * scale, uIso.y * 2.25 * scale);
     offset = vec2(0.0, -uIso.y * (0.58 * scale) - hop);
-  } else if (sprite > 10.5) {
+  } else if (sprite > 10.5 && sprite < 11.5) {
     // 11: Non-Hostile Wildlife (0=Deer, 1=Wild Hare, 2=Wild Bison)
-    float hop = max(0.0, lz - 0.45) * uIso.z;
+    float hop = max(0.0, subZ - 0.45) * uIso.z;
     float sub = floor(aColorVis.a);
     float scale = (sub > 1.5) ? 1.28 : ((sub > 0.5) ? 0.64 : 1.05);
     size = vec2(uIso.x * 1.40 * scale, uIso.y * 2.35 * scale);
     offset = vec2(0.0, -uIso.y * (0.64 * scale) - hop);
+  } else if (sprite > 11.5) {
+    // 12: Lit Campfire (warm flickering flames & hearth stones)
+    size = vec2(uIso.x * 1.45, uIso.y * 2.20);
+    offset = vec2(0.0, -uIso.y * 0.45);
   }
 
   vec2 worldPx = vec2(px, py) + offset + aQuad * size;
@@ -98,13 +113,14 @@ void main() {
   ndc.x = screenRel.x / (uViewport.x * 0.5);
   ndc.y = -screenRel.y / (uViewport.y * 0.5);
 
-  float depth = 0.5 - ((wx + wy) * 0.002 + lz * 0.0008);
+  float depth = 0.5 - ((wx + wy) * 0.002 + subZ * 0.0008 + elev * 0.00004);
 
   gl_Position = vec4(ndc, depth, 1.0);
   vLocal = aQuad * 2.0;
   vColor = aColorVis.rgb;
   vVis = aColorVis.a;
   vSprite = sprite;
+  vElev = elev;
 }
 `;
 
@@ -119,6 +135,7 @@ in vec2 vLocal;
 in vec3 vColor;
 in float vVis;
 in float vSprite;
+in float vElev;
 
 out vec4 outColor;
 
@@ -143,11 +160,28 @@ void main() {
   float scan = 0.82 + 0.18 * sin(gl_FragCoord.y * 1.4 - uTime * 5.0);
 
   if (vSprite < 0.5) {
-    // 0: SPRITE_TILE_DIAMOND
-    float d = abs(vLocal.x) + abs(vLocal.y);
-    if (d > 1.0) discard;
-    float edge = smoothstep(0.91, 1.0, d);
-    col = mix(col, col * 0.62, edge);
+    // 0: SPRITE_TILE_DIAMOND (with 2.5D earth/rock side skirts for raised Hills & Plains!)
+    if (vElev > 0.5) {
+      // Top diamond lives in y in [-1.0, +0.47], earth cliff skirt extends below to +1.0
+      float ty = (vLocal.y + 0.265) / 0.735;
+      float dTop = abs(vLocal.x) + abs(ty);
+      float skirtTop = 0.47 - abs(vLocal.x) * 0.735;
+      float skirtBot = skirtTop + 0.52;
+      if (dTop <= 1.0) {
+        float edge = smoothstep(0.90, 1.0, dTop);
+        col = mix(col, col * 0.68, edge);
+      } else if (vLocal.y >= skirtTop && vLocal.y <= skirtBot) {
+        vec3 earth = (vElev > 2.5) ? vec3(0.38, 0.40, 0.42) : vec3(0.30, 0.23, 0.17);
+        col = earth * (vLocal.x < 0.0 ? 0.92 : 0.64);
+      } else {
+        discard;
+      }
+    } else {
+      float d = abs(vLocal.x) + abs(vLocal.y);
+      if (d > 1.0) discard;
+      float edge = smoothstep(0.91, 1.0, d);
+      col = mix(col, col * 0.62, edge);
+    }
     col = applyFogTint(col, vVis);
 
   } else if (vSprite < 1.5) {
@@ -522,7 +556,7 @@ void main() {
       else discard;
     }
 
-  } else {
+  } else if (vSprite < 11.5) {
     // 11: SPRITE_ANIMAL_WILDLIFE — 0=Forest Deer, 1=Wild Hare, 2=Wild Bison
     vec2 p = vLocal;
     int sub = int(floor(vVis));
@@ -594,6 +628,36 @@ void main() {
       else if (dot(sp, sp) < 0.45) col = vec3(0.04, 0.06, 0.04);
       else discard;
     }
+
+  } else {
+    // 12: SPRITE_CAMPFIRE — crossed firewood logs, stone hearth ring & animated flickering flames!
+    vec2 p = vLocal;
+    float glowR = length(vec2(p.x * 1.0, (p.y - 0.25) * 1.7));
+    float log1 = sdSeg(p, vec2(-0.56, 0.48), vec2(0.56, 0.14));
+    float log2 = sdSeg(p, vec2(-0.56, 0.14), vec2(0.56, 0.48));
+    float sway = sin(uTime * 11.0 + p.y * 5.0) * 0.09 * (0.4 - p.y);
+    vec2 fp = vec2(p.x - sway, p.y);
+    float outerFlame = length(vec2(fp.x * 1.9, (fp.y + 0.06) * 1.15)) - 0.44 * clamp(0.65 - fp.y * 0.55, 0.1, 1.0);
+    float innerFlame = length(vec2((fp.x - sway * 0.5) * 2.6, (fp.y - 0.02) * 1.5)) - 0.26 * clamp(0.60 - fp.y * 0.5, 0.1, 1.0);
+    bool inStone = (abs(glowR - 0.58) < 0.10 && p.y > 0.10);
+
+    if (innerFlame < 0.0 && p.y < 0.32 && p.y > -0.78) {
+      col = vec3(1.0, 0.94, 0.52);
+    } else if (outerFlame < 0.0 && p.y < 0.36 && p.y > -0.88) {
+      float t = clamp((0.36 - p.y) / 1.15, 0.0, 1.0);
+      col = mix(vec3(1.0, 0.42, 0.08), vec3(1.0, 0.78, 0.22), 1.0 - t * 0.4);
+    } else if (log1 < 0.10 || log2 < 0.10) {
+      col = vec3(0.38, 0.23, 0.12);
+    } else if (inStone) {
+      col = vec3(0.46, 0.46, 0.48);
+    } else if (glowR < 0.95) {
+      float flick = 0.85 + 0.15 * sin(uTime * 13.0);
+      col = vec3(1.0, 0.52, 0.14);
+      alpha = (1.0 - glowR / 0.95) * 0.32 * flick;
+    } else {
+      discard;
+    }
+    col = applyFogTint(col, vVis);
   }
 
   outColor = vec4(col, alpha);
