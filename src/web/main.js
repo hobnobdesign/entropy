@@ -378,11 +378,11 @@ async function boot() {
 
   function getTimePhaseInfo(dn) {
     const tod = dn.timeOfDay;
-    if (tod < 1200) return { label: `Dawn · Day ${dn.day}`, cls: "dusk",  dayR: 1.08, dayG: 0.88, dayB: 0.72, dayA: 0.50 + (tod / 1200) * 0.50 };
-    if (tod < 4200) return { label: `Morning · Day ${dn.day}`, cls: "",   dayR: 1.02, dayG: 1.00, dayB: 0.96, dayA: 1.00 };
-    if (tod < 7200) return { label: `Afternoon · Day ${dn.day}`, cls: "", dayR: 1.00, dayG: 0.98, dayB: 0.94, dayA: 0.98 };
-    if (tod < 8400) {
-      const f = (tod - 7200) / 1200;
+    if (tod < 3600)  return { label: `Dawn · Day ${dn.day}`, cls: "dusk",  dayR: 1.08, dayG: 0.88, dayB: 0.72, dayA: 0.50 + (tod / 3600) * 0.50 };
+    if (tod < 12600) return { label: `Morning · Day ${dn.day}`, cls: "",   dayR: 1.02, dayG: 1.00, dayB: 0.96, dayA: 1.00 };
+    if (tod < 21600) return { label: `Afternoon · Day ${dn.day}`, cls: "", dayR: 1.00, dayG: 0.98, dayB: 0.94, dayA: 0.98 };
+    if (tod < 25200) {
+      const f = (tod - 21600) / 3600;
       return {
         label: `Dusk · Day ${dn.day}`, cls: "dusk",
         dayR: 1.08 - f * 0.36, dayG: 0.80 - f * 0.14, dayB: 0.64 + f * 0.44,
@@ -418,11 +418,11 @@ async function boot() {
     const visRad = (dn.torchLit || dn.nearFire)
       ? LAYOUT.PLAYER_VISION_RADIUS
       : Math.round(LAYOUT.PLAYER_NIGHT_VISION + Math.max(0, dn.lightLevel - 32) / 68 * (LAYOUT.PLAYER_VISION_RADIUS - LAYOUT.PLAYER_NIGHT_VISION));
-    const turnsToPhase = dn.timeOfDay < 7200
-      ? `~${Math.max(1, Math.round((7200 - dn.timeOfDay) / 500))}t to Dusk`
-      : dn.timeOfDay < 8400
+    const turnsToPhase = dn.timeOfDay < 21600
+      ? `~${Math.max(1, Math.round((21600 - dn.timeOfDay) / 500))} turns to Dusk`
+      : dn.timeOfDay < 25200
         ? "Sun setting..."
-        : `~${Math.max(1, Math.round((12000 - dn.timeOfDay) / 500))}t to Dawn`;
+        : `~${Math.max(1, Math.round((36000 - dn.timeOfDay) / 500))} turns to Dawn`;
     drawerUI.setHoverInspectorHtml(`
       <div class="hi-title">${phase.label} <span class="muted">· Sector (${sx}, ${sy})</span></div>
       <div class="stat-pills">
@@ -683,15 +683,15 @@ async function boot() {
         const hitEntity = targetId > 0 && targetId !== 0xFFFF;
         const atkEnt = !isPlayer ? bridge.readEntity(ev.actorId) : null;
         const atkName = isPlayer ? "You" : (atkEnt ? (KIND_NAMES[atkEnt.kind] || "Raider") : "Raider");
-        let isRifle = false;
+        let weaponType = "crossbow";
         if (isPlayer) {
           const eqR = bridge.readHdr(LAYOUT.HDR_EQ_RANGED_ITEM);
           const rIt = bridge.readAllItems().find((i) => i.id === eqR);
-          isRifle = rIt ? rIt.defId === 11 : false;
+          if (rIt) weaponType = rIt.defId === 11 ? "rifle" : rIt.defId === 23 ? "slingshot" : "crossbow";
         } else if (atkEnt) {
-          isRifle = atkEnt.weaponDef === 11;
+          weaponType = atkEnt.weaponDef === 11 ? "rifle" : "crossbow";
         }
-        audio.playRanged(isRifle, isPlayer ? 0 : calcIsoPan(ev.x0, ev.y0));
+        audio.playRanged(weaponType, isPlayer ? 0 : calcIsoPan(ev.x0, ev.y0));
         activeTracers.push({
           x0: ev.x0, y0: ev.y0, x1: ev.x1, y1: ev.y1,
           r: isPlayer ? 1.0 : 1.0, g: isPlayer ? 0.88 : 0.34, b: isPlayer ? 0.38 : 0.24,

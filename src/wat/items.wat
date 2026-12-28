@@ -710,13 +710,16 @@
   ;; Spawn starter kit (stacked!) + Sector (0,0) salvage.
   (func $items_spawn_initial_world_loot
     (local $knife_id i32)
+    (local $sling_id i32)
 
     (if (i32.le_s (i32.load (global.get $HDR_ITEM_DEF_COUNT)) (i32.const 0))
       (then (return))
     )
 
-    (local.set $knife_id (call $item_spawn (i32.const 1) (global.get $ILOC_EQUIP_MELEE) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))
+    (local.set $knife_id (call $item_spawn (i32.const 1)  (global.get $ILOC_EQUIP_MELEE)  (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))
     (i32.store (global.get $HDR_EQ_MELEE_ITEM) (local.get $knife_id))
+    (local.set $sling_id (call $item_spawn (i32.const 23) (global.get $ILOC_EQUIP_RANGED) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))
+    (i32.store (global.get $HDR_EQ_RANGED_ITEM) (local.get $sling_id))
     (drop (call $item_spawn (i32.const 6)  (global.get $ILOC_INVENTORY) (i32.const 1) (i32.const 0) (i32.const 2) (i32.const 0)))
     (drop (call $item_spawn (i32.const 7)  (global.get $ILOC_INVENTORY) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))
     (drop (call $item_spawn (i32.const 4)  (global.get $ILOC_INVENTORY) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))

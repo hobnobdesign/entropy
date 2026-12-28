@@ -1,6 +1,26 @@
 import { LAYOUT } from "./generated_layout.js";
 import { getItemIconSvg } from "./item_icons.js";
 
+const CRAFT_CATEGORIES = [
+  { id: "all",     label: "All" },
+  { id: "ready",   label: "Ready" },
+  { id: "camp",    label: "Camp & Water" },
+  { id: "food",    label: "Food" },
+  { id: "medical", label: "Medical" },
+  { id: "weapons", label: "Weapons" },
+  { id: "gear",    label: "Gear" },
+];
+
+const CRAFT_GROUP_LABELS = {
+  camp:    "🔥 Camp, Fire & Water",
+  food:    "🍖 Food & Cooking",
+  medical: "🩹 Medical & Healing",
+  weapons: "⚔ Weapons",
+  gear:    "🎒 Gear & Containers",
+};
+
+const CRAFT_GROUP_ORDER = ["camp", "food", "medical", "weapons", "gear"];
+
 const CORPSE_NAMES = {
   [LAYOUT.KIND_SCAVENGER]: "Scavenger Corpse",
   [LAYOUT.KIND_SCOUT]:     "Raider Scout Corpse",
@@ -127,6 +147,7 @@ export class DrawerUI {
     this.craftOpen = false;
     this.skillsOpen = false;
     this.proximityVisible = false;
+    this.craftFilter = "all";
     this.selectedItemId = -1;
     this.selectedRecipeId = -1;
     this._itemById = new Map();
@@ -167,8 +188,16 @@ export class DrawerUI {
       }
     });
 
-    // Crafting recipe row click -> open floating Selection Action Menu (Craft / Light + ? More Info)!
+    // Crafting category tab click OR recipe row click -> filter OR open floating Selection Menu!
     this.dom.craftBody.addEventListener("click", (e) => {
+      const tab = e.target.closest("button[data-craft-cat]");
+      if (tab) {
+        e.stopPropagation();
+        this.closeActionMenu();
+        this.craftFilter = tab.dataset.craftCat;
+        if (this._lastBridge) this.render(this._lastBridge);
+        return;
+      }
       const row = e.target.closest("[data-recipe-id]");
       if (!row) {
         this.closeActionMenu();
@@ -811,8 +840,21 @@ export class DrawerUI {
   }
 
   _renderCrafting(bridge, items, nearFire) {
-    const rows = this.recipes.map((rec) => {
-      const ready = bridge.canCraftRecipe(rec.id);
+    const evaluated = this.recipes.map((rec) => ({
+      rec,
+      ready: bridge.canCraftRecipe(rec.id),
+      cat: rec.category || "gear",
+    }));
+    const readyCount = evaluated.filter((e) => e.ready).length;
+
+    const tabsHtml = CRAFT_CATEGORIES.map((cat) => {
+      const isAct = this.craftFilter === cat.id;
+      const isReadyTab = cat.id === "ready";
+      const label = isReadyTab ? `${cat.label} (${readyCount})` : cat.label;
+      return `<button type="button" class="craft-tab ${isAct ? "active" : ""} ${isReadyTab ? "ready-tab" : ""} ${isReadyTab && readyCount > 0 ? "has-ready" : ""}" data-craft-cat="${cat.id}">${label}</button>`;
+    }).join("");
+
+    const renderRow = ({ rec, ready }) => {
       const outDef = rec.outputDefId > 0 ? this.itemMap.get(rec.outputDefId) : null;
       const needsFire = Array.isArray(rec.flags) && rec.flags.includes("NEEDS_FIRE");
       const placesFire = Array.isArray(rec.flags) && rec.flags.includes("PLACES_FIRE");
@@ -852,15 +894,38 @@ export class DrawerUI {
           </div>
         </div>
       `;
-    });
+    };
+
+    let listHtml = "";
+    if (this.craftFilter === "all") {
+      listHtml = CRAFT_GROUP_ORDER.map((grp) => {
+        const grpItems = evaluated.filter((e) => e.cat === grp);
+        if (!grpItems.length) return "";
+        return `
+          <div class="craft-group-head">${CRAFT_GROUP_LABELS[grp] || grp}</div>
+          ${grpItems.map(renderRow).join("")}
+        `;
+      }).join("");
+    } else if (this.craftFilter === "ready") {
+      const readyItems = evaluated.filter((e) => e.ready);
+      listHtml = readyItems.length
+        ? readyItems.map(renderRow).join("")
+        : `<div class="empty-note" style="padding:12px 4px;">No recipes currently ready — gather more materials or light a Campfire!</div>`;
+    } else {
+      const filtered = evaluated.filter((e) => e.cat === this.craftFilter);
+      listHtml = filtered.length
+        ? filtered.map(renderRow).join("")
+        : `<div class="empty-note">No recipes in this category yet.</div>`;
+    }
 
     this.dom.craftBody.innerHTML = `
       <div class="drawer-section">
         <div class="section-title">
-          <span>Recipes</span>
-          ${nearFire ? `<span class="fire-pill">🔥 Campfire Active</span>` : `<span class="muted">Build Campfire for Water/Cooking</span>`}
+          <span>Categories</span>
+          ${nearFire ? `<span class="fire-pill">🔥 Campfire Active</span>` : `<span class="muted">Click recipe for menu</span>`}
         </div>
-        ${rows.join("")}
+        <div class="craft-tabs">${tabsHtml}</div>
+        ${listHtml}
       </div>
     `;
   }

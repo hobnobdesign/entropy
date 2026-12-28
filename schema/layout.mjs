@@ -290,6 +290,8 @@ export const SCHEMA = {
   HDR_LIGHT_LEVEL:        276, // 0..100 ambient daylight percentage
   HDR_TORCH_LIT:          280, // 1 if player holds an equipped lit Torch
   HDR_HOVER_CORPSE:       284, // entity_id of visible/explored corpse on hovered tile, or -1
+  HDR_SURV_ACCUM:         288, // relaxed 450-tick accumulator for Food/Water/Well-Fed pulses
+  HDR_TIME_REM:           292, // exact mod-3 remainder for unified slow perishable/torch clock
 
   // ItemDef field byte offsets (stride 52 = 13 x i32)
   IDEF_OFF_ID:        0,
@@ -479,8 +481,8 @@ export const SCHEMA = {
   PLAYER_VISION_RADIUS: 11,
   PLAYER_NIGHT_VISION:  6,
   PLAYER_HEAR_RADIUS:   6,
-  DAY_CYCLE_TICKS:      12000, // 12,000 ticks = 24 turns per full organic 24-hour Day/Night (~16.8 turns Day + ~7.2 turns Night)
-  DAY_START_OFFSET:     1500,  // Start at bright Morning (~8 AM)!
+  DAY_CYCLE_TICKS:      36000, // 36,000 ticks = 72 turns per full relaxed 24-hour Day/Night (~50t Day + ~22t Dusk/Night)
+  DAY_START_OFFSET:     4500,  // Start at bright Morning (~8 AM)!
   ENEMY_VISION_RADIUS:  9,
   RANGED_MAX_RANGE:     9,
   BASE_CARRY_CAPACITY:  80,

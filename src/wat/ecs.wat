@@ -369,12 +369,12 @@
       )
     )
 
-    ;; 1. Scatter 9 armed roaming Raiders safely away from entry tile
+    ;; 1. Scatter roaming armed Raiders: gentle in Sector (0,0) (only 2 far outskirts!), scaling up in deeper sectors!
     (local.set $n (i32.const 0))
     (local.set $tries (i32.const 0))
     (block $done_r
       (loop $lp_r
-        (br_if $done_r (i32.ge_s (local.get $n) (i32.const 9)))
+        (br_if $done_r (i32.ge_s (local.get $n) (select (i32.const 2) (call $min_i32 (i32.const 9) (i32.add (i32.const 4) (i32.mul (local.get $tier) (i32.const 2)))) (i32.eqz (local.get $tier)))))
         (br_if $done_r (i32.ge_s (local.get $tries) (i32.const 260)))
         (local.set $tries (i32.add (local.get $tries) (i32.const 1)))
 
@@ -385,7 +385,7 @@
                    (call $abs_i32 (i32.sub (local.get $ey) (local.get $py))))
         )
 
-        (if (i32.and (i32.ge_s (local.get $dist) (i32.const 14)) (call $world_is_tile_free (local.get $ex) (local.get $ey)))
+        (if (i32.and (i32.ge_s (local.get $dist) (select (i32.const 22) (i32.const 16) (i32.eqz (local.get $tier)))) (call $world_is_tile_free (local.get $ex) (local.get $ey)))
           (then
             (local.set $roll (i32.rem_u (call $rng_next) (i32.const 10)))
             (if (i32.lt_u (local.get $roll) (i32.const 5))
@@ -429,12 +429,12 @@
       )
     )
 
-    ;; 2. Scatter 7 Hostile Wild Predators (Timber Wolves, Feral Boars, Grizzly Bears)
+    ;; 2. Scatter Wild Predators: gentle in Sector (0,0) (only 1 extra far out!), scaling up in deeper sectors!
     (local.set $n (i32.const 0))
     (local.set $tries (i32.const 0))
     (block $done_p
       (loop $lp_p
-        (br_if $done_p (i32.ge_s (local.get $n) (i32.const 7)))
+        (br_if $done_p (i32.ge_s (local.get $n) (select (i32.const 1) (call $min_i32 (i32.const 6) (i32.add (i32.const 3) (local.get $tier))) (i32.eqz (local.get $tier)))))
         (br_if $done_p (i32.ge_s (local.get $tries) (i32.const 200)))
         (local.set $tries (i32.add (local.get $tries) (i32.const 1)))
 
@@ -445,7 +445,7 @@
                    (call $abs_i32 (i32.sub (local.get $ey) (local.get $py))))
         )
 
-        (if (i32.and (i32.ge_s (local.get $dist) (i32.const 14)) (call $world_is_tile_free (local.get $ex) (local.get $ey)))
+        (if (i32.and (i32.ge_s (local.get $dist) (select (i32.const 22) (i32.const 16) (i32.eqz (local.get $tier)))) (call $world_is_tile_free (local.get $ex) (local.get $ey)))
           (then
             (local.set $roll (i32.rem_u (call $rng_next) (i32.const 10)))
             (if (i32.lt_u (local.get $roll) (i32.const 5))

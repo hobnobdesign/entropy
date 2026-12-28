@@ -29,8 +29,8 @@
     )
   )
 
-  ;; Compute Day Number, Time of Day (0..11999), and ambient Daylight percentage (32..100).
-  ;; Cycle (24 turns = 12,000 ticks): 0..1199 Dawn, 1200..7199 Day, 7200..8399 Dusk, 8400..11999 Night.
+  ;; Compute Day Number, Time of Day (0..35999), and ambient Daylight percentage (32..100).
+  ;; Relaxed Cycle (72 turns = 36,000 ticks): 0..3599 Dawn, 3600..21599 Day, 21600..25199 Dusk, 25200..35999 Night.
   (func $daynight_sync
     (local $abs_t i32)
     (local $tod i32)
@@ -41,19 +41,19 @@
     (local.set $day   (i32.add (i32.const 1) (i32.div_s (local.get $abs_t) (global.get $DAY_CYCLE_TICKS))))
     (local.set $tod   (i32.rem_s (local.get $abs_t) (global.get $DAY_CYCLE_TICKS)))
 
-    (if (i32.lt_s (local.get $tod) (i32.const 1200))
+    (if (i32.lt_s (local.get $tod) (i32.const 3600))
       (then
         ;; Dawn: smoothly brighten 32 -> 100
-        (local.set $light (i32.add (i32.const 32) (i32.div_s (i32.mul (local.get $tod) (i32.const 68)) (i32.const 1200))))
+        (local.set $light (i32.add (i32.const 32) (i32.div_s (i32.mul (local.get $tod) (i32.const 68)) (i32.const 3600))))
       )
       (else
-        (if (i32.lt_s (local.get $tod) (i32.const 7200))
+        (if (i32.lt_s (local.get $tod) (i32.const 21600))
           (then (local.set $light (i32.const 100))) ;; Full Daylight
           (else
-            (if (i32.lt_s (local.get $tod) (i32.const 8400))
+            (if (i32.lt_s (local.get $tod) (i32.const 25200))
               (then
                 ;; Dusk: smoothly dim 100 -> 32
-                (local.set $light (i32.sub (i32.const 100) (i32.div_s (i32.mul (i32.sub (local.get $tod) (i32.const 7200)) (i32.const 68)) (i32.const 1200))))
+                (local.set $light (i32.sub (i32.const 100) (i32.div_s (i32.mul (i32.sub (local.get $tod) (i32.const 21600)) (i32.const 68)) (i32.const 3600))))
               )
               (else (local.set $light (i32.const 32))) ;; Moonlit Night
             )
@@ -236,8 +236,13 @@
   )
 
   ;; Advance survival vitals (Hunger, Thirst, Bleeding) AND Perishable Food Freshness by `delta` ticks!
+  ;; Uses a unified relaxed 1/3rd time scale for Food, Water, Perishable decay & Torch burn (72 turns = 1 full Day),
+  ;; while keeping acute Bleeding urgent every 150 ticks!
   (func $vitals_tick (param $delta i32)
     (local $acc i32)
+    (local $sacc i32)
+    (local $total_t i32)
+    (local $slow_dt i32)
     (local $hunger i32)
     (local $thirst i32)
     (local $bleed i32)
@@ -248,30 +253,35 @@
       (then (return))
     )
 
-    ;; Sync Day/Night clock, tick perishable food freshness & burn equipped Lit Torch!
+    ;; Sync Day/Night clock & advance unified 1/3rd slow survival clock for perishables & Lit Torch!
     (call $daynight_sync)
-    (call $items_tick_perishables (local.get $delta))
-    (if (i32.ne (i32.load (global.get $HDR_TORCH_LIT)) (i32.const 0))
-      (then (call $items_wear_weapon (i32.load (global.get $HDR_EQ_MELEE_ITEM)) (local.get $delta)))
+    (local.set $total_t (i32.add (i32.load (global.get $HDR_TIME_REM)) (local.get $delta)))
+    (local.set $slow_dt (i32.div_s (local.get $total_t) (i32.const 3)))
+    (i32.store (global.get $HDR_TIME_REM) (i32.rem_s (local.get $total_t) (i32.const 3)))
+
+    (if (i32.gt_s (local.get $slow_dt) (i32.const 0))
+      (then
+        (call $items_tick_perishables (local.get $slow_dt))
+        (if (i32.ne (i32.load (global.get $HDR_TORCH_LIT)) (i32.const 0))
+          (then (call $items_wear_weapon (i32.load (global.get $HDR_EQ_MELEE_ITEM)) (local.get $slow_dt)))
+        )
+      )
     )
 
-    ;; Accumulate ticks and fire survival pulse every 150 ticks
-    (local.set $acc (i32.add (i32.load (global.get $HDR_BLEED_ACCUM)) (local.get $delta)))
-    (block $done
-      (loop $pulse
-        (br_if $done (i32.lt_s (local.get $acc) (i32.const 150)))
-        (br_if $done (i32.eq (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER)))
-        (local.set $acc (i32.sub (local.get $acc) (i32.const 150)))
+    (local.set $pid (i32.load (global.get $HDR_PLAYER_ID)))
 
-        ;; Realistic relaxed drain across a 12,000-tick (24-turn) full day:
-        ;;   Food:  4/150t (~32%/day, ~1.3%/turn -> ~1 meal/day, ~3.1 days to starve)
-        ;;   Water: 6/150t (~48%/day, ~2.0%/turn -> ~1 bottle/day, ~2.1 days to dehydrate)
+    ;; 1. Relaxed Survival Pulse every 450 ticks (~0.44% Food/turn, ~0.67% Water/turn across a 72-turn Day!)
+    (local.set $sacc (i32.add (i32.load (global.get $HDR_SURV_ACCUM)) (local.get $delta)))
+    (block $done_s
+      (loop $pulse_s
+        (br_if $done_s (i32.lt_s (local.get $sacc) (i32.const 450)))
+        (br_if $done_s (i32.eq (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER)))
+        (local.set $sacc (i32.sub (local.get $sacc) (i32.const 450)))
+
         (local.set $hunger (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_HUNGER)) (i32.const 4))))
         (local.set $thirst (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_THIRST)) (i32.const 6))))
         (i32.store (global.get $HDR_PLAYER_HUNGER) (local.get $hunger))
         (i32.store (global.get $HDR_PLAYER_THIRST) (local.get $thirst))
-
-        (local.set $pid (i32.load (global.get $HDR_PLAYER_ID)))
 
         ;; Starving damage if hunger == 0
         (if (i32.eqz (local.get $hunger))
@@ -312,8 +322,19 @@
             )
           )
         )
+        (br $pulse_s)
+      )
+    )
+    (i32.store (global.get $HDR_SURV_ACCUM) (local.get $sacc))
 
-        ;; Bleeding wound damage (3 HP per pulse until cured by Bandage/Salve)
+    ;; 2. Acute Bleeding wound pulse every 150 ticks (3 HP per pulse until cured by Bandage/Salve)
+    (local.set $acc (i32.add (i32.load (global.get $HDR_BLEED_ACCUM)) (local.get $delta)))
+    (block $done
+      (loop $pulse
+        (br_if $done (i32.lt_s (local.get $acc) (i32.const 150)))
+        (br_if $done (i32.eq (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER)))
+        (local.set $acc (i32.sub (local.get $acc) (i32.const 150)))
+
         (local.set $bleed (i32.load (global.get $HDR_PLAYER_BLEED)))
         (if (i32.gt_s (local.get $bleed) (i32.const 0))
           (then

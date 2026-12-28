@@ -681,7 +681,7 @@ button.sp-ready    { background: rgba(181, 140, 255, 0.24); border-color: var(--
   z-index: 15;
 }
 
-/* Independent Crafting Panel — sits cleanly beside Inventory when BOTH are open! */
+/* Independent Crafting Panel — sits cleanly beside Inventory at FULL VERTICAL HEIGHT when BOTH are open! */
 #crafting-panel {
   top: 138px;
   right: 12px;
@@ -690,11 +690,57 @@ button.sp-ready    { background: rgba(181, 140, 255, 0.24); border-color: var(--
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transition: right 140ms ease-out;
+  transition: right 140ms ease-out, top 140ms ease-out;
   z-index: 15;
 }
-#crafting-panel.beside-inv { right: 394px; }
+#crafting-panel.beside-inv {
+  top: 12px;
+  right: 394px;
+  bottom: 12px;
+}
 .craft-header { color: #7ef7b4 !important; border-bottom-color: rgba(69, 216, 126, 0.30) !important; }
+
+/* Crafting Category Filter Tabs */
+.craft-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.craft-tab {
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(140, 175, 190, 0.18);
+  color: var(--muted);
+  cursor: pointer;
+}
+.craft-tab:hover {
+  color: var(--text);
+  border-color: rgba(62, 240, 228, 0.45);
+}
+.craft-tab.active {
+  background: rgba(69, 216, 126, 0.18);
+  border-color: rgba(69, 216, 126, 0.65);
+  color: #9effc4;
+}
+.craft-tab.ready-tab.has-ready {
+  border-color: rgba(69, 216, 126, 0.48);
+  color: #7ef7b4;
+}
+.craft-group-head {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+  padding: 4px 2px 2px;
+  border-bottom: 1px solid rgba(62, 240, 228, 0.16);
+  margin-top: 2px;
+}
 
 /* Centered Skill Tree & Perks Panel */
 #skills-panel {

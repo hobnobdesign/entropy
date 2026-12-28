@@ -117,7 +117,8 @@ test("init packs static data, spawns starter kit & ground loot, computes FOV and
   assert.equal(sim.readHdr(LAYOUT.HDR_ITEM_DEF_COUNT), ITEMS_DATA.length);
   assert.equal(sim.readHdr(LAYOUT.HDR_RECIPE_DEF_COUNT), RECIPES_DATA.length);
   assert.ok(sim.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM) > 0, "Expected starter Scrap Knife equipped");
-  assert.ok(sim.readHdr(LAYOUT.HDR_ITEM_COUNT) >= 24 && sim.readHdr(LAYOUT.HDR_ITEM_COUNT) <= 45, "Expected curated POI loot without forest clutter");
+  assert.ok(sim.readHdr(LAYOUT.HDR_EQ_RANGED_ITEM) > 0, "Expected starter Wooden Slingshot equipped");
+  assert.ok(sim.readHdr(LAYOUT.HDR_ITEM_COUNT) >= 25 && sim.readHdr(LAYOUT.HDR_ITEM_COUNT) <= 46, "Expected curated POI loot without forest clutter");
 
   // Starter kit Cloth Rags x2 must be merged into a single stack of qty=2!
   const rags = sim.readAllItems().filter((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 6);
@@ -135,9 +136,16 @@ test("init packs static data, spawns starter kit & ground loot, computes FOV and
   }
   assert.ok(lootInXrayTail >= 1, "Ground loot must be packed in X-ray tail to shine behind trees");
 
-  // Player render vis channel encodes equipped Scrap Knife (visModel=1 -> 1.0 + 1 = 2.0)
+  // Player render vis channel encodes equipped Scrap Knife (meleeVis=1) + Wooden Slingshot (rangedVis=3 -> 3<<3=24) => 1.0 + 25 = 26.0
   const pIdx = sim.readHdr(LAYOUT.HDR_PLAYER_RENDER_IDX);
-  assert.equal(sim.renderF32[pIdx * LAYOUT.RENDER_INSTANCE_FLOATS + 7], 2.0);
+  assert.equal(sim.renderF32[pIdx * LAYOUT.RENDER_INSTANCE_FLOATS + 7], 26.0);
+
+  // Sector (0,0) hostiles should stay calm & welcoming (<= 10 Raiders + Predators total)
+  let hostileCount = 0;
+  for (let id = 2; id < LAYOUT.MAX_ENTITIES; id++) {
+    if (sim.exports.ent_is_alive(id) && sim.exports.ent_faction(id) !== LAYOUT.FACTION_WILDLIFE) hostileCount++;
+  }
+  assert.ok(hostileCount >= 6 && hostileCount <= 10, `Expected toned-down Sector (0,0) hostiles (got ${hostileCount})`);
 
   // Terrain costs strictly differentiate Road < Stone < Grass < Mud
   assert.ok(LAYOUT.COST_ROAD < LAYOUT.COST_STONE);
@@ -437,11 +445,9 @@ test("Phase 4 survival vitals: hunger drains over ticks, Canned Rations restores
   const hungerStart = sim.readHdr(LAYOUT.HDR_PLAYER_HUNGER);
   assert.equal(hungerStart, LAYOUT.VITAL_MAX);
 
-  // Wait several turns so world_tick advances well past 150-tick survival pulses
-  for (let i = 0; i < 4; i++) {
-    sim.queueCommand(LAYOUT.CMD_WAIT);
-    sim.exports.step();
-  }
+  // Wait 500 ticks (1 full turn) so world_tick crosses the relaxed 450-tick survival pulse
+  sim.queueCommand(LAYOUT.CMD_END_TURN);
+  sim.exports.step();
   const hungerAfterWait = sim.readHdr(LAYOUT.HDR_PLAYER_HUNGER);
   assert.ok(hungerAfterWait < hungerStart, `Expected hunger to drain (${hungerAfterWait} < ${hungerStart})`);
 
@@ -706,11 +712,9 @@ test("full water survival loop: craft Water Vessel, collect Dirty Pond Water, bu
   const sim = await loadSim();
   sim.exports.init(1337);
 
-  // 1. Thirst starts full (1000) and drains over world ticks
+  // 1. Thirst starts full (1000) and drains gradually across full turns (450-tick relaxed pulse)
   assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_THIRST), LAYOUT.VITAL_MAX);
-  sim.queueCommand(LAYOUT.CMD_WAIT);
-  sim.exports.step();
-  sim.queueCommand(LAYOUT.CMD_WAIT);
+  sim.queueCommand(LAYOUT.CMD_END_TURN);
   sim.exports.step();
   assert.ok(sim.readHdr(LAYOUT.HDR_PLAYER_THIRST) < LAYOUT.VITAL_MAX, "Thirst must drain as world_tick advances");
 
@@ -831,8 +835,8 @@ test("weapon durability wears down on use and CMD_REPAIR_ITEM restores it; peris
   const hDurAfter = sim.view.getInt16(hAddr + LAYOUT.ITEM_OFF_DUR, true);
   assert.ok(hDurAfter < hDurBefore, `Perishable freshness must decay over ticks (${hDurBefore} -> ${hDurAfter})`);
 
-  // Force near-expiration (dur=50) and wait -> must spoil and emit EVT_ITEM_SPOILED while Canned Rations stay intact!
-  sim.view.setInt16(hAddr + LAYOUT.ITEM_OFF_DUR, 50, true);
+  // Force near-expiration (dur=25) and wait 100t (~33 slow-ticks) -> must spoil and emit EVT_ITEM_SPOILED while Canned Rations stay intact!
+  sim.view.setInt16(hAddr + LAYOUT.ITEM_OFF_DUR, 25, true);
   sim.queueCommand(LAYOUT.CMD_WAIT);
   sim.exports.step();
   const events = sim.readEvents();
@@ -914,8 +918,8 @@ test("Day/Night cycle dims ambient light & vision at night, and crafting/equippi
   // Tile 9 tiles east along open y=32 road (41, 32) is visible in daylight!
   assert.equal(sim.exports.world_tile_vis(41, 32), LAYOUT.VIS_VISIBLE);
 
-  // Advance world_tick to Midnight (abs_t = 10000 -> world_tick = 8500 since DAY_START_OFFSET = 1500)
-  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_WORLD_TICK, 8500, true);
+  // Advance world_tick to Midnight (abs_t = 28500 -> world_tick = 24000 since DAY_START_OFFSET = 4500)
+  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_WORLD_TICK, 24000, true);
   sim.queueCommand(LAYOUT.CMD_WAIT);
   sim.exports.step();
   assert.equal(sim.readHdr(LAYOUT.HDR_LIGHT_LEVEL), 32, "Nighttime ambient light must drop to 32%");

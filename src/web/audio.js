@@ -191,15 +191,19 @@ export class SoundEngine {
     }
   }
 
-  playRanged(isRifle = false, pan = 0) {
+  playRanged(weaponType = "crossbow", pan = 0) {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
     const bus = this._makeBus(pan, 0.72, false);
-    if (isRifle) {
+    if (weaponType === "rifle" || weaponType === true) {
       // Punchy rifle crack + low barrel boom + subtle echo tail
       this._noiseBurst(bus, now, 0.18, "bandpass", 2200, 420, 0.8, 0.62);
       this._tone(bus, now, 0.14, "sawtooth", 155, 36, 0.45);
       this._noiseBurst(bus, now + 0.09, 0.24, "lowpass", 650, 220, 0.7, 0.16);
+    } else if (weaponType === "slingshot") {
+      // Snappy elastic band twip + whistling pebble zip!
+      this._tone(bus, now, 0.09, "sine", 420, 175, 0.34);
+      this._noiseBurst(bus, now + 0.01, 0.075, "bandpass", 2900, 1500, 2.6, 0.24);
     } else {
       // Taut crossbow twang + whistling bolt zip
       this._tone(bus, now, 0.14, "triangle", 260, 86, 0.36);

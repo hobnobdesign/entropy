@@ -2,6 +2,7 @@
   {
     "id": 1,
     "name": "Clean Bandage",
+    "category": "medical",
     "outputDefId": 7,
     "apCost": 80,
     "reqTag1": "CLOTH",
@@ -15,6 +16,7 @@
   {
     "id": 2,
     "name": "Herbal Salve",
+    "category": "medical",
     "outputDefId": 8,
     "apCost": 100,
     "reqTag1": "HERB",
@@ -28,6 +30,7 @@
   {
     "id": 3,
     "name": "Trail Meal",
+    "category": "food",
     "outputDefId": 15,
     "apCost": 70,
     "reqTag1": "HERB",
@@ -41,6 +44,7 @@
   {
     "id": 4,
     "name": "Scrap Knife",
+    "category": "weapons",
     "outputDefId": 1,
     "apCost": 120,
     "reqTag1": "METAL",
@@ -54,6 +58,7 @@
   {
     "id": 5,
     "name": "Reinforced Spear",
+    "category": "weapons",
     "outputDefId": 10,
     "apCost": 150,
     "reqTag1": "WOOD",
@@ -67,6 +72,7 @@
   {
     "id": 6,
     "name": "Scrap Crossbow",
+    "category": "weapons",
     "outputDefId": 3,
     "apCost": 180,
     "reqTag1": "WOOD",
@@ -80,6 +86,7 @@
   {
     "id": 7,
     "name": "Makeshift Rifle",
+    "category": "weapons",
     "outputDefId": 11,
     "apCost": 220,
     "reqTag1": "METAL",
@@ -93,6 +100,7 @@
   {
     "id": 8,
     "name": "Canvas Backpack",
+    "category": "gear",
     "outputDefId": 12,
     "apCost": 160,
     "reqTag1": "CLOTH",
@@ -101,11 +109,12 @@
     "reqCount2": 0,
     "toolTag": "SHARP",
     "flags": [],
-    "desc": "Stitch 3x [CLOTH] using any [SHARP] tool (+100 carry cap)."
+    "desc": "Stitch 3x [CLOTH] using any [SHARP] tool (+100w pack container)."
   },
   {
     "id": 9,
     "name": "Roasted Meat",
+    "category": "food",
     "outputDefId": 18,
     "apCost": 85,
     "reqTag1": "FOOD",
@@ -119,6 +128,7 @@
   {
     "id": 10,
     "name": "Water Vessel (Hide)",
+    "category": "camp",
     "outputDefId": 19,
     "apCost": 110,
     "reqTag1": "CLOTH",
@@ -132,6 +142,7 @@
   {
     "id": 11,
     "name": "Water Vessel (Metal)",
+    "category": "camp",
     "outputDefId": 19,
     "apCost": 110,
     "reqTag1": "METAL",
@@ -145,6 +156,7 @@
   {
     "id": 12,
     "name": "Build Campfire",
+    "category": "camp",
     "outputDefId": 0,
     "apCost": 100,
     "reqTag1": "WOOD",
@@ -158,6 +170,7 @@
   {
     "id": 13,
     "name": "Purify Water",
+    "category": "camp",
     "outputDefId": 21,
     "apCost": 70,
     "reqTag1": "WATER_DIRTY",
@@ -171,6 +184,7 @@
   {
     "id": 14,
     "name": "Lit Torch",
+    "category": "camp",
     "outputDefId": 22,
     "apCost": 70,
     "reqTag1": "WOOD",

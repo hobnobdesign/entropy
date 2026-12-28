@@ -372,5 +372,22 @@
     "maxStack": 1,
     "visModel": 5,
     "desc": "Oil-soaked wooden torch. Equip in Melee to cast warm light & restore full night vision (unequip in daytime to save burn time!)."
+  },
+  {
+    "id": 23,
+    "name": "Wooden Slingshot",
+    "tags": ["WOOD", "WEAPON_RANGED"],
+    "weight": 3,
+    "damage": 11,
+    "range": 7,
+    "apCost": 125,
+    "heal": 0,
+    "hunger": 0,
+    "thirst": 0,
+    "maxDur": 48,
+    "capBonus": 0,
+    "maxStack": 1,
+    "visModel": 3,
+    "desc": "Forked branch with elastic bands (11 DMG, range 7). Great starter ranged tool for hunting small game or keeping raiders back."
   }
 ]

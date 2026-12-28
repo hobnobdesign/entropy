@@ -239,6 +239,14 @@ void main() {
         float bolt  = sdSeg(p, vec2(0.56, 0.01), vec2(0.86, -0.10));
         inWepWood  = (stock < 0.075 || bow < 0.055);
         inWepMetal = (bolt < 0.042);
+      } else if (rangedVis == 3) {
+        // Wooden Slingshot Y-fork + elastic bands
+        float handle = sdSeg(p, vec2(0.28, 0.24), vec2(0.46, 0.06));
+        float forkA  = sdSeg(p, vec2(0.46, 0.06), vec2(0.60, -0.14));
+        float forkB  = sdSeg(p, vec2(0.46, 0.06), vec2(0.66, 0.08));
+        float band   = sdSeg(p, vec2(0.60, -0.14), vec2(0.66, 0.08));
+        inWepWood  = (handle < 0.065 || forkA < 0.05 || forkB < 0.05);
+        inWepMetal = (band < 0.032);
       } else {
         float stock  = sdSeg(p, vec2(0.14, 0.18), vec2(0.42, 0.06));
         float barrel = sdSeg(p, vec2(0.36, 0.08), vec2(0.92, -0.18));
