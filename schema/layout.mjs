@@ -1,7 +1,7 @@
 // Single source of truth for WASM linear memory layout, structs, and ABI enums.
 // tools/build.mjs compiles this into both build/generated_layout.wat and src/web/generated_layout.js.
 
-const PAGE_SIZE = 65536; // 64 KiB standard WebAssembly page
+const PAGE_SIZE = 65536;
 
 function alignUp(value, alignment) {
   return (value + alignment - 1) & ~(alignment - 1);
@@ -15,7 +15,7 @@ function allocArena(sizeBytes, alignment = 16) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. World, Path, ECS & Item Geometry
+// 1. World, Path, ECS, Items & Skills Geometry
 // ---------------------------------------------------------------------------
 const CHUNK_SIZE = 16;
 const WORLD_CHUNKS_X = 4;
@@ -26,20 +26,23 @@ const WORLD_TILES = WORLD_W * WORLD_H;       // 4096
 const TILE_STRIDE = 8;
 
 const PATH_MAX_STEPS = 256;
-const PATH_STEP_STRIDE = 8; // 4 x i16
+const PATH_STEP_STRIDE = 8;
 
 const MAX_ENTITIES = 128;
 
 // Static Data Tables (packed by JS from data/*.json at boot)
 const ITEM_DEF_MAX = 64;
-const ITEM_DEF_STRIDE = 40; // 10 x i32: id, tags, weight, damage, range, ap_cost, heal, cap_bonus, max_stack, vis_model
+const ITEM_DEF_STRIDE = 44; // 11 x i32: id, tags, weight, dmg, range, ap, heal, hunger, cap_bonus, max_stack, vis_model
 
 const RECIPE_DEF_MAX = 64;
 const RECIPE_DEF_STRIDE = 32; // 8 x i32
 
 // Runtime Item Instances
 const MAX_ITEMS = 512;
-const ITEM_INST_STRIDE = 16; // def_id(u16), loc(u8), flags(u8), x(i16), y(i16), dur(i16), max_dur(i16), qty(i16), owner(i16)
+const ITEM_INST_STRIDE = 16;
+
+// Skills (4 core usage-based skills)
+const SKILL_COUNT = 4;
 
 // ---------------------------------------------------------------------------
 // 2. Arena Sizes & Capacities
@@ -52,7 +55,7 @@ const EVENT_STRIDE = 32;
 
 const RENDER_MAX_INSTANCES = 16384;
 const RENDER_INSTANCE_FLOATS = 8;
-const RENDER_INSTANCE_STRIDE = RENDER_INSTANCE_FLOATS * 4; // 32 bytes
+const RENDER_INSTANCE_STRIDE = RENDER_INSTANCE_FLOATS * 4;
 
 const STATIC_DATA_SIZE  = 64 * 1024;
 const WORLD_CHUNKS_SIZE = 256 * 1024;
@@ -122,7 +125,7 @@ export const SCHEMA = {
   TOTAL_BYTES,
 
   ABI_MAGIC: 0x454E5452, // "ENTR"
-  ABI_VERSION: 5,
+  ABI_VERSION: 6,
 
   CHUNK_SIZE,
   WORLD_CHUNKS_X,
@@ -132,6 +135,7 @@ export const SCHEMA = {
   WORLD_TILES,
   TILE_STRIDE,
   MAX_ENTITIES,
+  SKILL_COUNT,
 
   // Static Data & Items
   ITEM_DEF_BASE,
@@ -256,9 +260,22 @@ export const SCHEMA = {
   HDR_ACTOR_RENDER_COUNT: 164,
   HDR_HOVER_TERRAIN:      168,
   HDR_HOVER_MOVE_COST:    172,
-  HDR_HOVER_WALL:         176, // wall_id at hovered tile (0 if none, 3=WALL_TREE)
+  HDR_HOVER_WALL:         176,
 
-  // ItemDef field byte offsets (stride 40 = 10 x i32)
+  // Phase 4: Survival Vitals, Skills, Perks & Open-World Sectors
+  HDR_WORLD_SEED:         180,
+  HDR_SECTOR_X:           184,
+  HDR_SECTOR_Y:           188,
+  HDR_PLAYER_HUNGER:      192, // 0..1000 (1000 = 100% full)
+  HDR_PLAYER_STAMINA:     196, // 0..1000 (1000 = 100% rested)
+  HDR_PLAYER_BLEED:       200, // remaining bleed ticks (0 = healthy)
+  HDR_BLEED_ACCUM:        204, // tick accumulator for bleed/hunger pulses
+  HDR_SKILL_POINTS:       208,
+  HDR_PERK_MASK:          212, // bitmask of unlocked perks (0..7)
+  HDR_SKILL_LVL_BASE:     216, // 4 x i32: [Athletics, Melee, Marksmanship, Survival] (bytes 216..231)
+  HDR_SKILL_XP_BASE:      232, // 4 x i32: current XP per skill (bytes 232..247)
+
+  // ItemDef field byte offsets (stride 44 = 11 x i32)
   IDEF_OFF_ID:        0,
   IDEF_OFF_TAGS:      4,
   IDEF_OFF_WEIGHT:    8,
@@ -266,9 +283,10 @@ export const SCHEMA = {
   IDEF_OFF_RANGE:     16,
   IDEF_OFF_AP_COST:   20,
   IDEF_OFF_HEAL:      24,
-  IDEF_OFF_CAP_BONUS: 28,
-  IDEF_OFF_MAX_STACK: 32,
-  IDEF_OFF_VIS_MODEL: 36,
+  IDEF_OFF_HUNGER:    28,
+  IDEF_OFF_CAP_BONUS: 32,
+  IDEF_OFF_MAX_STACK: 36,
+  IDEF_OFF_VIS_MODEL: 40,
 
   // RecipeDef field byte offsets (stride 32 = 8 x i32)
   RDEF_OFF_ID:         0,
@@ -281,15 +299,15 @@ export const SCHEMA = {
   RDEF_OFF_TOOL_TAG:   28,
 
   // Item Instance field byte offsets (stride 16)
-  ITEM_OFF_DEF_ID:   0,  // u16
-  ITEM_OFF_LOC:      2,  // u8
-  ITEM_OFF_FLAGS:    3,  // u8
-  ITEM_OFF_X:        4,  // i16 (world x if ground/corpse, owner entity_id if carried)
-  ITEM_OFF_Y:        6,  // i16 (world y if ground/corpse, container item_id if nested)
-  ITEM_OFF_DUR:      8,  // i16
-  ITEM_OFF_MAX_DUR:  10, // i16
-  ITEM_OFF_QTY:      12, // i16 stack quantity (>= 1)
-  ITEM_OFF_OWNER:    14, // i16 corpse entity_id if ILOC_CORPSE, else 0
+  ITEM_OFF_DEF_ID:   0,
+  ITEM_OFF_LOC:      2,
+  ITEM_OFF_FLAGS:    3,
+  ITEM_OFF_X:        4,
+  ITEM_OFF_Y:        6,
+  ITEM_OFF_DUR:      8,
+  ITEM_OFF_MAX_DUR:  10,
+  ITEM_OFF_QTY:      12,
+  ITEM_OFF_OWNER:    14,
 
   // Item locations
   ILOC_FREE:             0,
@@ -315,6 +333,23 @@ export const SCHEMA = {
   TAG_CORDAGE:       1 << 10,
   TAG_TOOL:          1 << 11,
   TAG_HERB:          1 << 12,
+  TAG_FOOD:          1 << 13,
+
+  // Skill IDs
+  SKILL_ATHLETICS: 0,
+  SKILL_MELEE:     1,
+  SKILL_RANGED:    2,
+  SKILL_SURVIVAL:  3,
+
+  // Perk Bitmasks
+  PERK_MUD_RUNNER:   1 << 0,
+  PERK_PACK_MULE:    1 << 1,
+  PERK_HEAVY_STRIKE: 1 << 2,
+  PERK_IRON_SKIN:    1 << 3,
+  PERK_STEADY_AIM:   1 << 4,
+  PERK_DEADEYE:      1 << 5,
+  PERK_LUMBERJACK:   1 << 6,
+  PERK_FIELD_MEDIC:  1 << 7,
 
   // Tile record field byte offsets (stride 8)
   TILE_OFF_TERRAIN:   0,
@@ -399,17 +434,17 @@ export const SCHEMA = {
   AI_PATROL: 1,
   AI_CHASE:  2,
 
-  // Vision, Hearing & Distinct Terrain Movement Costs (AP/tile at speed 100)
+  // Vision, Hearing & Movement Costs
   PLAYER_VISION_RADIUS: 11,
   PLAYER_HEAR_RADIUS:   6,
   ENEMY_VISION_RADIUS:  9,
   RANGED_MAX_RANGE:     9,
   BASE_CARRY_CAPACITY:  80,
-  COST_ROAD:            75,   // Fast curated dirt road
-  COST_STONE:           90,   // Smooth ruin stonework
-  COST_GRASS:           105,  // Wild grass (inconvenient vs road)
-  COST_MUD:             180,  // Heavy bog/mud (A* actively routes around!)
-  COST_MIN_HEUR:        75,   // Admissible A* lower bound
+  COST_ROAD:            75,
+  COST_STONE:           90,
+  COST_GRASS:           105,
+  COST_MUD:             180,
+  COST_MIN_HEUR:        75,
   COST_MELEE_AP:        120,
   COST_RANGED_AP:       150,
   COST_PICKUP_AP:       40,
@@ -419,6 +454,7 @@ export const SCHEMA = {
   DEFAULT_MAX_AP:       500,
   DEFAULT_SPEED:        100,
   PLAYER_DEFAULT_HP:    100,
+  VITAL_MAX:            1000,
 
   // Turn states
   TURN_WAITING_FOR_PLAYER: 0,
@@ -446,13 +482,14 @@ export const SCHEMA = {
   CMD_CANCEL_PATH:  6,
   CMD_SHOOT_TILE:   7,
   CMD_MELEE_TILE:   8,
-  CMD_PICKUP_ITEM:  9,  // arg0 = item_id (-1 = loot any nearby ground or corpse item)
+  CMD_PICKUP_ITEM:  9,
   CMD_DROP_ITEM:    10,
   CMD_EQUIP_ITEM:   11,
   CMD_USE_ITEM:     12,
   CMD_STASH_ITEM:   13,
   CMD_CRAFT_RECIPE: 14,
-  CMD_PICKUP_ALL:   15, // loot all nearby ground & corpse items that fit in carry capacity (40 AP)
+  CMD_PICKUP_ALL:   15,
+  CMD_UNLOCK_PERK:  16, // arg0 = perk_id (0..7)
 
   // Event types (WASM -> JS)
   EVT_NONE:              0,
@@ -463,16 +500,20 @@ export const SCHEMA = {
   EVT_AP_EXHAUSTED:      5,
   EVT_PATH_BLOCKED:      6,
   EVT_DANGER_SPOTTED:    7,
-  EVT_MELEE_ATTACK:      8, // value=dmg(0=miss), flags=(hitChance<<16)|(targetId&0xFFFF)
-  EVT_RANGED_SHOT:       9, // value=dmg(0=miss), flags=(hitChance<<16)|(targetId&0xFFFF)
+  EVT_MELEE_ATTACK:      8,
+  EVT_RANGED_SHOT:       9,
   EVT_ENTITY_DIED:       10,
-  EVT_ITEM_PICKED:       11, // value=def_id, flags=(qty<<16)|(fromCorpse?1:0)
+  EVT_ITEM_PICKED:       11,
   EVT_ITEM_EQUIPPED:     12,
-  EVT_HEAL:              13,
+  EVT_HEAL:              13, // value=hp_gained, flags=(hunger_gained<<16)|(bleed_cured?1:0)
   EVT_CRAFTED:           14,
   EVT_OVERBURDENED:      15,
   EVT_CRAFT_FAILED:      16,
-  EVT_TREE_CHOPPED:      17, // actor_id=player, x0/y0=tree tile, value=wood_qty, flags=def_id(4)
+  EVT_TREE_CHOPPED:      17,
+  EVT_LEVEL_UP:          18, // value=skill_id, flags=new_level
+  EVT_PERK_UNLOCKED:     19, // value=perk_id
+  EVT_BLEED_TICK:        20, // value=bleed_dmg, flags=remaining_bleed
+  EVT_SECTOR_CHANGED:    21, // x0=new_sector_x, y0=new_sector_y, x1=new_px, y1=new_py
 
   // Sprite IDs
   SPRITE_TILE_DIAMOND: 0,

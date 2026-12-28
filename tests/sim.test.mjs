@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LAYOUT, ARENAS } from "../src/web/generated_layout.js";
 import { packStaticDataToWasm } from "../src/web/data_packer.js";
+import { serializeWasmState, deserializeWasmState } from "../src/web/save_manager.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -161,7 +162,7 @@ test("picking up nearby loot, equipping Canvas Backpack, and nesting items insid
 
   const events = sim.readEvents();
   assert.ok(events.some((e) => e.type === LAYOUT.EVT_ITEM_PICKED && e.value === 5));
-  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_WEIGHT), wtBefore + 10);
+  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_WEIGHT), wtBefore + 20);
 
   // Walk 1 step north to (32, 31) so Canvas Backpack at (32, 30) is adjacent, pick it up, equip it, stash metal!
   sim.queueCommand(LAYOUT.CMD_CLICK_TILE, 32, 31);
@@ -189,17 +190,17 @@ test("tag-based crafting consumes ingredients across pockets/backpack while pres
   sim.exports.init(1337);
 
   // Player starts with Scrap Knife (equipped, TAG_SHARP), Wooden Branch (TAG_WOOD), 2x Cloth Rags
-  // Pick up adjacent Scrap Metal at (33, 32) -> satisfies Recipe 4: Reinforced Spear (1x WOOD + 1x METAL + Tool SHARP)
-  assert.equal(sim.exports.can_craft_recipe(4), 0, "Missing METAL before pickup");
+  // Pick up adjacent Scrap Metal x2 at (33, 32) -> satisfies Recipe 5: Reinforced Spear (1x WOOD + 1x METAL + Tool SHARP)
+  assert.equal(sim.exports.can_craft_recipe(5), 0, "Missing METAL before pickup");
 
   const metal = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_GROUND && it.defId === 5 && it.x === 33 && it.y === 32);
   sim.queueCommand(LAYOUT.CMD_PICKUP_ITEM, metal.id);
   sim.exports.step();
 
-  assert.equal(sim.exports.can_craft_recipe(4), 1, "Should be craftable once METAL is picked up");
+  assert.equal(sim.exports.can_craft_recipe(5), 1, "Should be craftable once METAL is picked up");
 
   const knifeId = sim.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM);
-  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 4);
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 5);
   sim.exports.step();
 
   const events = sim.readEvents();
@@ -401,4 +402,194 @@ test("CMD_PICKUP_ALL scoops all nearby ground loot in a single 40 AP action", as
   const picked = events.filter((e) => e.type === LAYOUT.EVT_ITEM_PICKED);
   assert.ok(picked.length >= 2, "Expected both adjacent stacks scooped in one action");
   assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_AP), apBefore - LAYOUT.COST_PICKUP_AP);
+});
+
+test("crafting Makeshift Rifle succeeds after picking up adjacent Scrap Metal x2", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Recipe 7: Makeshift Rifle needs 2x [METAL] + 1x [WOOD] + Tool [TOOL]
+  // Starter kit has Wooden Branch (1x WOOD) & Scrap Knife (TOOL). Adjacent (33,32) has Scrap Metal x2!
+  assert.equal(sim.exports.can_craft_recipe(7), 0, "Cannot craft Makeshift Rifle before picking up metal");
+  const metal = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_GROUND && it.defId === 5 && it.x === 33 && it.y === 32);
+  assert.ok(metal && metal.qty === 2, "Expected Scrap Metal x2 at (33, 32)");
+
+  sim.queueCommand(LAYOUT.CMD_PICKUP_ITEM, metal.id);
+  sim.exports.step();
+  assert.equal(sim.exports.can_craft_recipe(7), 1, "Makeshift Rifle must be craftable immediately after picking up Scrap Metal x2");
+
+  sim.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, 7);
+  sim.exports.step();
+  const events = sim.readEvents();
+  assert.ok(events.some((e) => e.type === LAYOUT.EVT_CRAFTED && e.value === 11), "Expected EVT_CRAFTED for Makeshift Rifle (defId=11)");
+  const rifle = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 11);
+  assert.ok(rifle, "Makeshift Rifle should exist in inventory");
+});
+
+test("Phase 4 survival vitals: hunger drains over ticks, Canned Rations restores hunger, Bandage cures bleeding", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  const hungerStart = sim.readHdr(LAYOUT.HDR_PLAYER_HUNGER);
+  assert.equal(hungerStart, LAYOUT.VITAL_MAX);
+
+  // Wait several turns so world_tick advances well past 150-tick survival pulses
+  for (let i = 0; i < 4; i++) {
+    sim.queueCommand(LAYOUT.CMD_WAIT);
+    sim.exports.step();
+  }
+  const hungerAfterWait = sim.readHdr(LAYOUT.HDR_PLAYER_HUNGER);
+  assert.ok(hungerAfterWait < hungerStart, `Expected hunger to drain (${hungerAfterWait} < ${hungerStart})`);
+
+  // Eat starter Canned Rations in inventory after dropping Hunger to 500 -> should restore +550 (capped at 1000)
+  const rations = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 14);
+  assert.ok(rations, "Expected starter Canned Rations in inventory");
+  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_PLAYER_HUNGER, 500, true);
+  sim.queueCommand(LAYOUT.CMD_USE_ITEM, rations.id);
+  sim.exports.step();
+  assert.ok(sim.readHdr(LAYOUT.HDR_PLAYER_HUNGER) >= 950, "Eating Canned Rations should restore Hunger");
+
+  // Inflict bleeding and verify Clean Bandage cures it and grants Survival XP
+  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_PLAYER_BLEED, 4, true);
+  const survXpBefore = sim.exports.skill_xp(LAYOUT.SKILL_SURVIVAL);
+  const bandage = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_INVENTORY && it.defId === 7);
+  sim.queueCommand(LAYOUT.CMD_USE_ITEM, bandage.id);
+  sim.exports.step();
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_BLEED), 0, "Bandage must cure active bleeding");
+  assert.ok(sim.exports.skill_xp(LAYOUT.SKILL_SURVIVAL) > survXpBefore, "Using medical item must grant Survival XP");
+});
+
+test("Phase 4 skills & perks: Mud Runner cuts mud AP cost and Tier 2 Pack Mule boosts AP & carry cap", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Locate a Mud tile to compare move cost before & after Mud Runner
+  let mudTile = null;
+  for (let y = 1; y < 63 && !mudTile; y++) {
+    for (let x = 1; x < 63; x++) {
+      if (sim.exports.world_tile_terrain(x, y) === LAYOUT.TERRAIN_MUD) {
+        mudTile = { x, y };
+        break;
+      }
+    }
+  }
+  assert.ok(mudTile, "Expected at least one Mud tile in Sector (0,0)");
+  assert.equal(sim.exports.world_move_cost(mudTile.x, mudTile.y), LAYOUT.COST_MUD);
+
+  // Attempting Tier 2 Pack Mule (id=1) before Tier 1 Mud Runner (id=0) must be rejected
+  assert.equal(sim.readHdr(LAYOUT.HDR_SKILL_POINTS), 1);
+  sim.queueCommand(LAYOUT.CMD_UNLOCK_PERK, 1);
+  sim.exports.step();
+  assert.equal(sim.readHdr(LAYOUT.HDR_PERK_MASK), 0, "Tier 2 perk must require Tier 1 prerequisite");
+  assert.equal(sim.readHdr(LAYOUT.HDR_SKILL_POINTS), 1);
+
+  // Unlock Tier 1 Mud Runner (id=0)
+  sim.queueCommand(LAYOUT.CMD_UNLOCK_PERK, 0);
+  sim.exports.step();
+  assert.equal(sim.readHdr(LAYOUT.HDR_PERK_MASK), LAYOUT.PERK_MUD_RUNNER);
+  assert.equal(sim.readHdr(LAYOUT.HDR_SKILL_POINTS), 0);
+  assert.equal(sim.exports.world_move_cost(mudTile.x, mudTile.y), 117, "Mud Runner must reduce Mud AP cost to 117");
+
+  // Grant 1 SP and unlock Tier 2 Pack Mule (id=1) -> +50 Max AP & +50 Carry Cap
+  const capBefore = sim.readHdr(LAYOUT.HDR_CARRY_CAPACITY);
+  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_SKILL_POINTS, 1, true);
+  sim.queueCommand(LAYOUT.CMD_UNLOCK_PERK, 1);
+  sim.exports.step();
+  assert.ok((sim.readHdr(LAYOUT.HDR_PERK_MASK) & LAYOUT.PERK_PACK_MULE) !== 0);
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_MAX_AP), LAYOUT.DEFAULT_MAX_AP + 50);
+  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_CAPACITY), capBefore + 50);
+});
+
+test("Phase 4 open-world sector streaming: walking to east edge transitions cleanly to Sector (1, 0)", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  assert.equal(sim.readHdr(LAYOUT.HDR_SECTOR_X), 0);
+  assert.equal(sim.readHdr(LAYOUT.HDR_SECTOR_Y), 0);
+
+  // Unlock Mud Runner first so we verify perks & carried items persist across sector transitions
+  sim.queueCommand(LAYOUT.CMD_UNLOCK_PERK, 0);
+  sim.exports.step();
+  const knifeId = sim.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM);
+
+  // Walk east along guaranteed-open y=32 dirt road all the way to x=63
+  let transitioned = false;
+  for (let iter = 0; iter < 90; iter++) {
+    const px = sim.readHdr(LAYOUT.HDR_PLAYER_X);
+    const sx = sim.readHdr(LAYOUT.HDR_SECTOR_X);
+    if (sx === 1) {
+      transitioned = true;
+      break;
+    }
+    // Keep player topped up on HP/Hunger during cross-country sprint test
+    sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_PLAYER_HP, 100, true);
+    sim.view.setInt16(LAYOUT.ENT_HP_BASE + 2, 100, true);
+    sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_PLAYER_HUNGER, 900, true);
+
+    const nextX = Math.min(63, px + 5);
+    sim.queueCommand(LAYOUT.CMD_CLICK_TILE, nextX, 32);
+    sim.exports.step();
+    for (let s = 0; s < 8; s++) {
+      if (sim.readHdr(LAYOUT.HDR_SECTOR_X) === 1) {
+        transitioned = true;
+        break;
+      }
+      if (sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_IDX) >= sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_LEN)) break;
+      sim.queueCommand(LAYOUT.CMD_STEP_PATH);
+      sim.exports.step();
+    }
+    if (transitioned) break;
+  }
+
+  assert.equal(transitioned, true, "Walking onto east edge x=63 must stream into Sector (1, 0)");
+  assert.equal(sim.readHdr(LAYOUT.HDR_SECTOR_X), 1);
+  assert.equal(sim.readHdr(LAYOUT.HDR_SECTOR_Y), 0);
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_X), 1, "Entering Sector (1, 0) from west should place player at x=1");
+  assert.equal(sim.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM), knifeId, "Equipped weapon must persist across sectors");
+  assert.equal(sim.readHdr(LAYOUT.HDR_PERK_MASK), LAYOUT.PERK_MUD_RUNNER, "Unlocked perks must persist across sectors");
+});
+
+test("Phase 4 binary Save/Load round-trips authoritative WASM arenas cleanly", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Mutate state: unlock Mud Runner, pick up Scrap Metal x2, walk to (34, 32)
+  sim.queueCommand(LAYOUT.CMD_UNLOCK_PERK, 0);
+  sim.exports.step();
+  const metal = sim.readAllItems().find((it) => it.loc === LAYOUT.ILOC_GROUND && it.defId === 5 && it.x === 33 && it.y === 32);
+  sim.queueCommand(LAYOUT.CMD_PICKUP_ITEM, metal.id);
+  sim.exports.step();
+  sim.queueCommand(LAYOUT.CMD_CLICK_TILE, 34, 32);
+  sim.exports.step();
+  for (let i = 0; i < 4; i++) {
+    if (sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_IDX) >= sim.readHdr(LAYOUT.HDR_ACTIVE_PATH_LEN)) break;
+    sim.queueCommand(LAYOUT.CMD_STEP_PATH);
+    sim.exports.step();
+  }
+
+  const savedX = sim.readHdr(LAYOUT.HDR_PLAYER_X);
+  const savedY = sim.readHdr(LAYOUT.HDR_PLAYER_Y);
+  const savedTick = sim.readHdr(LAYOUT.HDR_WORLD_TICK);
+  const savedWeight = sim.readHdr(LAYOUT.HDR_CARRY_WEIGHT);
+  const savedPerkMask = sim.readHdr(LAYOUT.HDR_PERK_MASK);
+  const savedRenderCount = sim.readHdr(LAYOUT.HDR_RENDER_COUNT);
+
+  const snapshot = serializeWasmState(sim.mem.buffer);
+  assert.ok(snapshot.byteLength > 100000, "Snapshot must contain authoritative arenas");
+
+  // Clobber simulation completely with a fresh init(999)
+  sim.exports.init(999);
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_X), 32);
+  assert.equal(sim.readHdr(LAYOUT.HDR_PERK_MASK), 0);
+
+  // Restore snapshot and rebuild FOV + GPU render buffer via post_load_refresh()
+  deserializeWasmState(sim.mem.buffer, snapshot);
+  sim.exports.post_load_refresh();
+
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_X), savedX);
+  assert.equal(sim.readHdr(LAYOUT.HDR_PLAYER_Y), savedY);
+  assert.equal(sim.readHdr(LAYOUT.HDR_WORLD_TICK), savedTick);
+  assert.equal(sim.readHdr(LAYOUT.HDR_CARRY_WEIGHT), savedWeight);
+  assert.equal(sim.readHdr(LAYOUT.HDR_PERK_MASK), savedPerkMask);
+  assert.equal(sim.readHdr(LAYOUT.HDR_RENDER_COUNT), savedRenderCount, "post_load_refresh must rebuild exact GPU render buffer");
 });

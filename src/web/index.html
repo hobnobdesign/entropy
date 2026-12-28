@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Entropy — Phase 3</title>
+  <title>Entropy — Phase 4</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -12,23 +12,34 @@
   <div id="fx-layer"></div>
 
   <header id="hud-top" class="panel">
-    <div class="title">ENTROPY <span class="badge">PHASE 3</span></div>
+    <div class="title">
+      ENTROPY <span class="badge">PHASE 4</span>
+      <span id="stat-sector" class="sector-badge">Sector 0, 0</span>
+    </div>
 
     <div class="vitals-group">
       <div class="bar-widget">
         <div class="bar-label">
-          <span>HP</span>
-          <strong id="stat-hp">100 / 100</strong>
+          <span>HP <span id="bleed-badge" class="bleed-badge hidden">BLEED</span></span>
+          <strong id="stat-hp">100/100</strong>
         </div>
-        <div class="bar-track">
-          <div id="hp-bar-fill" class="bar-fill hp"></div>
-        </div>
+        <div class="bar-track"><div id="hp-bar-fill" class="bar-fill hp"></div></div>
+      </div>
+
+      <div class="bar-widget mini-bar">
+        <div class="bar-label"><span>Food</span><strong id="stat-hunger">100%</strong></div>
+        <div class="bar-track"><div id="hunger-bar-fill" class="bar-fill hunger"></div></div>
+      </div>
+
+      <div class="bar-widget mini-bar">
+        <div class="bar-label"><span>Stam</span><strong id="stat-stamina">100%</strong></div>
+        <div class="bar-track"><div id="stamina-bar-fill" class="bar-fill stamina"></div></div>
       </div>
 
       <div class="bar-widget ap-widget">
         <div class="bar-label">
-          <span>Turn <strong id="stat-turn">1</strong></span>
-          <span>AP: <strong id="stat-ap">500 / 500</strong></span>
+          <span>T<strong id="stat-turn">1</strong></span>
+          <span>AP <strong id="stat-ap">500/500</strong></span>
         </div>
         <div class="bar-track">
           <div id="ap-bar-fill" class="bar-fill ap"></div>
@@ -38,29 +49,25 @@
     </div>
 
     <div class="stats">
-      <span>Wt: <strong id="stat-carry">0/80</strong></span>
-      <span>Kills: <strong id="stat-kills">0</strong></span>
-      <span>Target: <strong id="stat-path">—</strong></span>
+      <span>Wt <strong id="stat-carry">0/80</strong></span>
+      <span>Kills <strong id="stat-kills">0</strong></span>
+      <span><strong id="stat-path">—</strong></span>
     </div>
 
     <div class="controls">
       <button id="btn-pickup" type="button">Loot [G]</button>
-      <button id="btn-inv" type="button">Inventory (I)</button>
+      <button id="btn-inv" type="button">Inv (I)</button>
       <button id="btn-craft" type="button">Craft (B)</button>
+      <button id="btn-skills" type="button">Skills (K)</button>
       <button id="btn-shoot" type="button">Shoot (F)</button>
-      <button id="btn-end-turn" class="btn-primary" type="button">End Turn (Space)</button>
-      <button id="btn-restart" type="button">New Run (R)</button>
+      <button id="btn-end-turn" class="btn-primary" type="button">End Turn</button>
+      <button id="btn-save" type="button" title="Quick Save (F5)">Save</button>
+      <button id="btn-load" type="button" title="Load Save (F9)">Load</button>
+      <button id="btn-restart" type="button">New (R)</button>
     </div>
   </header>
 
-  <aside id="side-drawer" class="panel hidden">
-    <div class="drawer-header">
-      <span id="drawer-title">Inventory</span>
-      <button id="btn-drawer-close" type="button">✕</button>
-    </div>
-    <div id="drawer-body" class="drawer-body"></div>
-  </aside>
-
+  <!-- Contextual Nearby Loot Panel: TOP-LEFT directly below HUD bar! Auto-hides when clear -->
   <aside id="proximity-panel" class="panel hidden">
     <div class="drawer-header proximity-header">
       <span id="proximity-title">Nearby Loot</span>
@@ -69,12 +76,42 @@
     <div id="proximity-body" class="drawer-body"></div>
   </aside>
 
+  <!-- Independent Inventory Drawer (right side) -->
+  <aside id="inventory-panel" class="panel hidden">
+    <div class="drawer-header">
+      <span>Your Gear &amp; Inventory</span>
+      <button id="btn-inv-close" type="button">✕</button>
+    </div>
+    <div id="inventory-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Independent Crafting Drawer (can be open AT THE SAME TIME as Inventory!) -->
+  <aside id="crafting-panel" class="panel hidden">
+    <div class="drawer-header craft-header">
+      <span>Tag-Based Crafting</span>
+      <button id="btn-craft-close" type="button">✕</button>
+    </div>
+    <div id="crafting-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Skill Tree & Perks Panel (hotkey K) -->
+  <aside id="skills-panel" class="panel hidden">
+    <div class="drawer-header skills-header">
+      <span id="skills-title">Skills &amp; Perks</span>
+      <button id="btn-skills-close" type="button">✕</button>
+    </div>
+    <div id="skills-body" class="drawer-body"></div>
+  </aside>
+
   <div id="cursor-badge" class="cursor-badge hidden"></div>
 
   <div id="gameover-banner" class="panel hidden">
     <h2>YOU HAVE FALLEN</h2>
     <p id="gameover-summary">Survived 1 turn · 0 hostiles defeated.</p>
-    <button id="btn-gameover-restart" class="btn-primary" type="button">Restart Run (R)</button>
+    <div style="display:flex; gap:10px; justify-content:center;">
+      <button id="btn-gameover-load" type="button">Load Last Save</button>
+      <button id="btn-gameover-restart" class="btn-primary" type="button">Restart Run (R)</button>
+    </div>
   </div>
 
   <aside id="hud-log" class="panel">
@@ -83,7 +120,7 @@
   </aside>
 
   <footer id="hud-help" class="panel">
-    Click: walk / attack &nbsp;|&nbsp; G: Loot &nbsp;|&nbsp; I: Inventory &nbsp;|&nbsp; B: Craft &nbsp;|&nbsp; F: Shoot &nbsp;|&nbsp; Space: End Turn &nbsp;|&nbsp; C: Center &nbsp;|&nbsp; X-ray &amp; acoustic pings reveal actors behind walls
+    Click: walk / fight / chop trees &nbsp;|&nbsp; I: Inventory &nbsp;|&nbsp; B: Craft (open both!) &nbsp;|&nbsp; K: Skill Tree &nbsp;|&nbsp; G: Loot All &nbsp;|&nbsp; F: Shoot &nbsp;|&nbsp; F5/F9: Save/Load &nbsp;|&nbsp; Walk to map edge to enter new Sector
   </footer>
 
   <script type="module" src="/main.js"></script>

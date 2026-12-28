@@ -108,7 +108,7 @@
   )
 
   ;; Returns terrain_id at (tx, ty), or -1 if out of bounds.
-  (func $world_tile_terrain (param $tx i32) (param $ty i32) (result i32)
+  (func $world_tile_terrain (export "world_tile_terrain") (param $tx i32) (param $ty i32) (result i32)
     (local $addr i32)
     (if (i32.eqz (call $world_in_bounds (local.get $tx) (local.get $ty)))
       (then (return (i32.const -1)))
@@ -140,13 +140,21 @@
   )
 
   ;; Returns cardinal movement cost (AP/ticks) for entering (tx, ty), or 0 if impassable.
-  (func $world_move_cost (param $tx i32) (param $ty i32) (result i32)
+  ;; Applies Mud Runner perk (-35% Mud cost -> 117 AP).
+  (func $world_move_cost (export "world_move_cost") (param $tx i32) (param $ty i32) (result i32)
     (local $addr i32)
+    (local $cost i32)
     (if (i32.eqz (call $world_is_passable (local.get $tx) (local.get $ty)))
       (then (return (i32.const 0)))
     )
     (local.set $addr (call $world_tile_addr (local.get $tx) (local.get $ty)))
-    (i32.load16_u (i32.add (local.get $addr) (global.get $TILE_OFF_MOVE_COST)))
+    (local.set $cost (i32.load16_u (i32.add (local.get $addr) (global.get $TILE_OFF_MOVE_COST))))
+    (if (i32.and
+          (i32.eq (i32.load8_u (i32.add (local.get $addr) (global.get $TILE_OFF_TERRAIN))) (global.get $TERRAIN_MUD))
+          (call $has_perk (global.get $PERK_MUD_RUNNER)))
+      (then (return (i32.const 117)))
+    )
+    (local.get $cost)
   )
 
   ;; Carve a rectangular ruined stone building with 2 doorways so A* has rich navigation puzzles.
@@ -227,17 +235,36 @@
     )
   )
 
-  ;; Populate the 64x64 test world deterministically from HDR_RNG_STATE.
-  (func $world_generate_test_map
+  ;; Populate a 64x64 procedural sector deterministically from (HDR_WORLD_SEED, sx, sy).
+  ;; Outer edge tiles (x=0, x=63, y=0, y=63) are open wilderness border portals for seamless open-world travel!
+  (func $world_generate_sector (param $sx i32) (param $sy i32)
     (local $x i32)
     (local $y i32)
     (local $r i32)
     (local $dx i32)
     (local $dy i32)
     (local $dist_spawn i32)
-    (local $border_wall i32)
+    (local $is_edge i32)
+    (local $sec_seed i32)
+    (local $ruin_x i32)
+    (local $ruin_y i32)
 
-    ;; 1. Base terrain, water borders, mud patches, and scattered trees
+    ;; Deterministically seed PRNG for this (world_seed, sx, sy) sector
+    (local.set $sec_seed
+      (i32.or
+        (i32.xor
+          (i32.load (global.get $HDR_WORLD_SEED))
+          (i32.xor
+            (i32.mul (local.get $sx) (i32.const 73856093))
+            (i32.mul (local.get $sy) (i32.const 19349663))
+          )
+        )
+        (i32.const 1)
+      )
+    )
+    (i32.store (global.get $HDR_RNG_STATE) (local.get $sec_seed))
+
+    ;; 1. Base terrain, open sector edges, mud bogs, and pine forests
     (local.set $y (i32.const 0))
     (block $by
       (loop $ly
@@ -247,28 +274,28 @@
           (loop $lx
             (br_if $bx (i32.ge_s (local.get $x) (global.get $WORLD_W)))
 
-            (local.set $border_wall
+            (local.set $is_edge
               (i32.or
                 (i32.or (i32.eq (local.get $x) (i32.const 0)) (i32.eq (local.get $x) (i32.sub (global.get $WORLD_W) (i32.const 1))))
                 (i32.or (i32.eq (local.get $y) (i32.const 0)) (i32.eq (local.get $y) (i32.sub (global.get $WORLD_H) (i32.const 1))))
               )
             )
 
-            (if (local.get $border_wall)
+            (if (local.get $is_edge)
               (then
+                ;; Open walkable wilderness edge portal (stepping here streams the next sector!)
                 (call $world_set_tile
                   (local.get $x) (local.get $y)
-                  (global.get $TERRAIN_WATER)
+                  (global.get $TERRAIN_GRASS)
                   (global.get $WALL_NONE)
-                  (global.get $TFLAG_IMPASSABLE)
                   (i32.const 0)
+                  (global.get $COST_GRASS)
                 )
               )
               (else
                 (local.set $r (i32.rem_u (call $rng_next) (i32.const 100)))
                 (if (i32.lt_u (local.get $r) (i32.const 11))
                   (then
-                    ;; Forest tree obstacle
                     (call $world_set_tile
                       (local.get $x) (local.get $y)
                       (global.get $TERRAIN_GRASS)
@@ -280,7 +307,6 @@
                   (else
                     (if (i32.lt_u (local.get $r) (i32.const 24))
                       (then
-                        ;; Slow muddy bog (180 AP — A* routes around!)
                         (call $world_set_tile
                           (local.get $x) (local.get $y)
                           (global.get $TERRAIN_MUD)
@@ -290,7 +316,6 @@
                         )
                       )
                       (else
-                        ;; Standard wild grass (105 AP)
                         (call $world_set_tile
                           (local.get $x) (local.get $y)
                           (global.get $TERRAIN_GRASS)
@@ -314,11 +339,11 @@
       )
     )
 
-    ;; 2. Fast dirt crossroads through the center (80 AP per tile)
-    (local.set $x (i32.const 2))
+    ;; 2. Fast dirt crossroads running all the way across sector borders (0..63)
+    (local.set $x (i32.const 0))
     (block $br1
       (loop $lr1
-        (br_if $br1 (i32.ge_s (local.get $x) (i32.const 62)))
+        (br_if $br1 (i32.ge_s (local.get $x) (global.get $WORLD_W)))
         (call $world_set_tile (local.get $x) (i32.const 32) (global.get $TERRAIN_DIRT_ROAD) (global.get $WALL_NONE) (i32.const 0) (global.get $COST_ROAD))
         (call $world_set_tile (i32.const 32) (local.get $x) (global.get $TERRAIN_DIRT_ROAD) (global.get $WALL_NONE) (i32.const 0) (global.get $COST_ROAD))
         (local.set $x (i32.add (local.get $x) (i32.const 1)))
@@ -326,12 +351,29 @@
       )
     )
 
-    ;; 3. Stamp 3 ruined stone structures near spawn for pathfinding around walls
-    (call $world_stamp_ruin (i32.const 23) (i32.const 24) (i32.const 7) (i32.const 6))
-    (call $world_stamp_ruin (i32.const 35) (i32.const 25) (i32.const 8) (i32.const 6))
-    (call $world_stamp_ruin (i32.const 26) (i32.const 35) (i32.const 9) (i32.const 6))
+    ;; 3. Stamp ruins (classic central trio in Sector (0,0), procedural layouts in neighboring sectors!)
+    (if (i32.and (i32.eqz (local.get $sx)) (i32.eqz (local.get $sy)))
+      (then
+        (call $world_stamp_ruin (i32.const 23) (i32.const 24) (i32.const 7) (i32.const 6))
+        (call $world_stamp_ruin (i32.const 35) (i32.const 25) (i32.const 8) (i32.const 6))
+        (call $world_stamp_ruin (i32.const 26) (i32.const 35) (i32.const 9) (i32.const 6))
+      )
+      (else
+        (local.set $ruin_x (i32.add (i32.const 10) (i32.rem_u (call $rng_next) (i32.const 16))))
+        (local.set $ruin_y (i32.add (i32.const 10) (i32.rem_u (call $rng_next) (i32.const 16))))
+        (call $world_stamp_ruin (local.get $ruin_x) (local.get $ruin_y) (i32.const 8) (i32.const 6))
 
-    ;; 4. Small pond near (38, 36) to force routing around water
+        (local.set $ruin_x (i32.add (i32.const 36) (i32.rem_u (call $rng_next) (i32.const 14))))
+        (local.set $ruin_y (i32.add (i32.const 14) (i32.rem_u (call $rng_next) (i32.const 12))))
+        (call $world_stamp_ruin (local.get $ruin_x) (local.get $ruin_y) (i32.const 7) (i32.const 7))
+
+        (local.set $ruin_x (i32.add (i32.const 18) (i32.rem_u (call $rng_next) (i32.const 24))))
+        (local.set $ruin_y (i32.add (i32.const 37) (i32.rem_u (call $rng_next) (i32.const 14))))
+        (call $world_stamp_ruin (local.get $ruin_x) (local.get $ruin_y) (i32.const 9) (i32.const 6))
+      )
+    )
+
+    ;; 4. Pond
     (local.set $y (i32.const 35))
     (block $bp_y
       (loop $lp_y
@@ -356,7 +398,7 @@
       )
     )
 
-    ;; 5. Ensure clear spawn plaza around (32, 32)
+    ;; 5. Ensure clear central plaza around (32, 32)
     (local.set $y (i32.const 30))
     (block $bs_y
       (loop $ls_y

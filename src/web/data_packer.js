@@ -14,6 +14,7 @@ export const TAG_BITS = Object.freeze({
   CORDAGE:       LAYOUT.TAG_CORDAGE,
   TOOL:          LAYOUT.TAG_TOOL,
   HERB:          LAYOUT.TAG_HERB,
+  FOOD:          LAYOUT.TAG_FOOD,
 });
 
 export function encodeTagList(tags) {
@@ -66,6 +67,7 @@ export function packStaticDataToWasm(memoryBuffer, items, recipes) {
     view.setInt32(addr + LAYOUT.IDEF_OFF_RANGE,     (item.range || 0) | 0, true);
     view.setInt32(addr + LAYOUT.IDEF_OFF_AP_COST,   (item.apCost || 0) | 0, true);
     view.setInt32(addr + LAYOUT.IDEF_OFF_HEAL,      (item.heal || 0) | 0, true);
+    view.setInt32(addr + LAYOUT.IDEF_OFF_HUNGER,    (item.hunger || 0) | 0, true);
     view.setInt32(addr + LAYOUT.IDEF_OFF_CAP_BONUS, (item.capBonus || 0) | 0, true);
     view.setInt32(addr + LAYOUT.IDEF_OFF_MAX_STACK, (item.maxStack || 1) | 0, true);
     view.setInt32(addr + LAYOUT.IDEF_OFF_VIS_MODEL, (item.visModel || 0) | 0, true);

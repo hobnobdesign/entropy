@@ -94,6 +94,26 @@ export class WasmBridge {
     return this.exports.can_craft_recipe(recipeId | 0) !== 0;
   }
 
+  postLoadRefresh() {
+    this.exports.post_load_refresh();
+    this._ensureFreshViews();
+  }
+
+  readSkills() {
+    this._ensureFreshViews();
+    const skills = [];
+    for (let i = 0; i < LAYOUT.SKILL_COUNT; i++) {
+      const level = this.view.getInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_SKILL_LVL_BASE + i * 4, true);
+      const xp = this.view.getInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_SKILL_XP_BASE + i * 4, true);
+      skills.push({ id: i, level, xp, nextXp: level * 100 });
+    }
+    return {
+      points: this.readHdr(LAYOUT.HDR_SKILL_POINTS),
+      perkMask: this.readHdr(LAYOUT.HDR_PERK_MASK) >>> 0,
+      skills,
+    };
+  }
+
   readEntity(id) {
     this._ensureFreshViews();
     if (id <= 0 || id >= LAYOUT.MAX_ENTITIES) return null;

@@ -9,21 +9,28 @@
     )
   )
 
-  ;; Compute hit chance (0..100) for player attacking target at (tx, ty).
-  ;; Adjacent -> 90% melee; Ranged (2..active_range) -> clamp(94 - dist*4, 35, 92).
+  ;; Compute hit chance (0..100) for player attacking target at (tx, ty) including Melee/Marksmanship & Steady Aim.
   (func $calc_player_hit_chance (param $px i32) (param $py i32) (param $tx i32) (param $ty i32) (result i32)
     (local $dist i32)
+    (local $bonus i32)
     (local.set $dist (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)))
     (if (i32.le_s (local.get $dist) (i32.const 1))
-      (then (return (i32.const 90)))
+      (then
+        (local.set $bonus (i32.mul (i32.sub (call $skill_level (global.get $SKILL_MELEE)) (i32.const 1)) (i32.const 2)))
+        (return (call $clamp_i32 (i32.add (i32.const 90) (local.get $bonus)) (i32.const 50) (i32.const 98)))
+      )
     )
     (if (i32.gt_s (local.get $dist) (call $player_ranged_range))
       (then (return (i32.const 0)))
     )
+    (local.set $bonus (i32.mul (i32.sub (call $skill_level (global.get $SKILL_RANGED)) (i32.const 1)) (i32.const 3)))
+    (if (call $has_perk (global.get $PERK_STEADY_AIM))
+      (then (local.set $bonus (i32.add (local.get $bonus) (i32.const 12))))
+    )
     (call $clamp_i32
-      (i32.sub (i32.const 94) (i32.mul (local.get $dist) (i32.const 4)))
+      (i32.add (i32.sub (i32.const 94) (i32.mul (local.get $dist) (i32.const 4))) (local.get $bonus))
       (i32.const 35)
-      (i32.const 92)
+      (i32.const 97)
     )
   )
 
@@ -37,22 +44,40 @@
     (local $roll i32)
     (local $base_dmg i32)
     (local $dmg i32)
+    (local $is_player i32)
+    (local $bleed_chance i32)
 
     (local.set $ax (call $ent_x (local.get $attacker_id)))
     (local.set $ay (call $ent_y (local.get $attacker_id)))
     (local.set $tx (call $ent_x (local.get $target_id)))
     (local.set $ty (call $ent_y (local.get $target_id)))
+    (local.set $is_player (i32.eq (local.get $attacker_id) (i32.load (global.get $HDR_PLAYER_ID))))
 
     (local.set $roll (i32.rem_u (call $rng_next) (i32.const 100)))
     (if (i32.lt_u (local.get $roll) (local.get $hit_chance))
       (then
         (local.set $base_dmg (call $ent_atk_dmg (local.get $attacker_id)))
-        ;; Variance: base_dmg + [-2 .. +5]
+        (if (local.get $is_player)
+          (then
+            ;; Melee skill (+2/lvl) + Heavy Strike (+6 & 18% crit)
+            (local.set $base_dmg
+              (i32.add (local.get $base_dmg) (i32.mul (i32.sub (call $skill_level (global.get $SKILL_MELEE)) (i32.const 1)) (i32.const 2)))
+            )
+            (if (call $has_perk (global.get $PERK_HEAVY_STRIKE))
+              (then (local.set $base_dmg (i32.add (local.get $base_dmg) (i32.const 6))))
+            )
+          )
+        )
         (local.set $dmg
           (call $max_i32
             (i32.const 1)
             (i32.add (local.get $base_dmg) (i32.sub (i32.rem_u (call $rng_next) (i32.const 8)) (i32.const 2)))
           )
+        )
+        (if (i32.and (local.get $is_player)
+                     (i32.and (call $has_perk (global.get $PERK_HEAVY_STRIKE))
+                              (i32.lt_u (i32.rem_u (call $rng_next) (i32.const 100)) (i32.const 18))))
+          (then (local.set $dmg (i32.div_s (i32.mul (local.get $dmg) (i32.const 150)) (i32.const 100))))
         )
       )
       (else
@@ -73,8 +98,30 @@
       )
     )
 
+    (if (local.get $is_player)
+      (then
+        (call $vitals_spend_stamina (i32.const 30))
+        (call $skill_add_xp (global.get $SKILL_MELEE) (select (i32.const 20) (i32.const 7) (i32.gt_s (local.get $dmg) (i32.const 0))))
+      )
+    )
+
     (if (i32.gt_s (local.get $dmg) (i32.const 0))
-      (then (drop (call $ecs_apply_damage (local.get $target_id) (local.get $dmg))))
+      (then
+        (drop (call $ecs_apply_damage (local.get $target_id) (local.get $dmg)))
+        ;; Hostile hits on player may inflict Bleeding (35% base, 17% with Iron Skin)
+        (if (i32.and (i32.eqz (local.get $is_player))
+                     (i32.eq (local.get $target_id) (i32.load (global.get $HDR_PLAYER_ID))))
+          (then
+            (local.set $bleed_chance (select (i32.const 17) (i32.const 35) (call $has_perk (global.get $PERK_IRON_SKIN))))
+            (if (i32.lt_u (i32.rem_u (call $rng_next) (i32.const 100)) (local.get $bleed_chance))
+              (then
+                (i32.store (global.get $HDR_PLAYER_BLEED) (call $min_i32 (i32.const 8) (i32.add (i32.load (global.get $HDR_PLAYER_BLEED)) (i32.const 3))))
+                (call $set_dirty (global.get $DIRTY_VITALS))
+              )
+            )
+          )
+        )
+      )
     )
     (call $set_dirty (i32.or (global.get $DIRTY_RENDER) (i32.or (global.get $DIRTY_HEADER) (global.get $DIRTY_LOG))))
   )
@@ -98,18 +145,30 @@
         (local.set $roll (i32.rem_u (call $rng_next) (i32.const 100)))
         (if (i32.lt_u (local.get $roll) (local.get $hit_chance))
           (then
-            ;; Ranged shot damage: equipped weapon dmg + [-2 .. +5]
+            ;; Ranged shot damage: equipped weapon dmg + Marksmanship (+2/lvl) + Deadeye (+8 & 22% crit)
             (local.set $dmg
               (call $max_i32
                 (i32.const 1)
                 (i32.add
-                  (call $player_ranged_dmg)
+                  (i32.add
+                    (call $player_ranged_dmg)
+                    (i32.mul (i32.sub (call $skill_level (global.get $SKILL_RANGED)) (i32.const 1)) (i32.const 2))
+                  )
                   (i32.sub (i32.rem_u (call $rng_next) (i32.const 8)) (i32.const 2))
+                )
+              )
+            )
+            (if (call $has_perk (global.get $PERK_DEADEYE))
+              (then
+                (local.set $dmg (i32.add (local.get $dmg) (i32.const 8)))
+                (if (i32.lt_u (i32.rem_u (call $rng_next) (i32.const 100)) (i32.const 22))
+                  (then (local.set $dmg (i32.div_s (i32.mul (local.get $dmg) (i32.const 150)) (i32.const 100))))
                 )
               )
             )
           )
         )
+        (call $skill_add_xp (global.get $SKILL_RANGED) (select (i32.const 20) (i32.const 7) (i32.gt_s (local.get $dmg) (i32.const 0))))
       )
       (else
         (local.set $target_id (i32.const -1))

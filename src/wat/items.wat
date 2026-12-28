@@ -25,6 +25,9 @@
   (func $idef_heal (param $def_id i32) (result i32)
     (i32.load (i32.add (call $idef_addr (local.get $def_id)) (global.get $IDEF_OFF_HEAL)))
   )
+  (func $idef_hunger (param $def_id i32) (result i32)
+    (i32.load (i32.add (call $idef_addr (local.get $def_id)) (global.get $IDEF_OFF_HUNGER)))
+  )
   (func $idef_cap_bonus (param $def_id i32) (result i32)
     (i32.load (i32.add (call $idef_addr (local.get $def_id)) (global.get $IDEF_OFF_CAP_BONUS)))
   )
@@ -269,6 +272,16 @@
     )
 
     (local.set $cap (global.get $BASE_CARRY_CAPACITY))
+    ;; Athletics skill adds +8 carry cap per level above 1; Pack Mule perk adds +50 carry cap
+    (local.set $cap
+      (i32.add
+        (local.get $cap)
+        (i32.mul (i32.sub (call $skill_level (global.get $SKILL_ATHLETICS)) (i32.const 1)) (i32.const 8))
+      )
+    )
+    (if (call $has_perk (global.get $PERK_PACK_MULE))
+      (then (local.set $cap (i32.add (local.get $cap) (i32.const 50))))
+    )
     (local.set $bp_id (i32.load (global.get $HDR_EQ_BACKPACK_ITEM)))
     (if (i32.gt_s (local.get $bp_id) (i32.const 0))
       (then
@@ -353,16 +366,19 @@
   (func $player_ranged_range (result i32)
     (local $id i32)
     (local $r i32)
+    (local.set $r (global.get $RANGED_MAX_RANGE))
     (local.set $id (i32.load (global.get $HDR_EQ_RANGED_ITEM)))
     (if (i32.gt_s (local.get $id) (i32.const 0))
       (then
-        (local.set $r (call $idef_range (call $item_def_id (local.get $id))))
-        (if (i32.gt_s (local.get $r) (i32.const 0))
-          (then (return (local.get $r)))
+        (if (i32.gt_s (call $idef_range (call $item_def_id (local.get $id))) (i32.const 0))
+          (then (local.set $r (call $idef_range (call $item_def_id (local.get $id)))))
         )
       )
     )
-    (global.get $RANGED_MAX_RANGE)
+    (if (call $has_perk (global.get $PERK_STEADY_AIM))
+      (then (local.set $r (i32.add (local.get $r) (i32.const 1))))
+    )
+    (local.get $r)
   )
 
   (func $player_ranged_ap (result i32)
@@ -380,9 +396,24 @@
     (global.get $COST_RANGED_AP)
   )
 
-  ;; Spawn starter kit (stacked!) + scavengable ground loot near spawn & across ruins.
-  (func $items_spawn_initial_world_loot
-    (local $knife_id i32)
+  ;; Free only ground & corpse items when streaming into a new sector (keeps ALL carried/equipped/backpack gear!).
+  (func $items_clear_world_items_for_sector
+    (local $id i32)
+    (local.set $id (i32.const 1))
+    (block $done
+      (loop $lp
+        (br_if $done (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
+        (if (call $item_is_lootable (local.get $id))
+          (then (call $item_free (local.get $id)))
+        )
+        (local.set $id (i32.add (local.get $id) (i32.const 1)))
+        (br $lp)
+      )
+    )
+  )
+
+  ;; Spawn procedural salvage loot across the current sector (including Canned Rations & Wild Herbs!).
+  (func $items_spawn_sector_loot (param $sx i32) (param $sy i32)
     (local $n i32)
     (local $tries i32)
     (local $lx i32)
@@ -394,27 +425,22 @@
       (then (return))
     )
 
-    ;; Starter kit: Scrap Knife (equipped melee), Cloth Rags x2 (1 clean stack!), Clean Bandage x1, Wooden Branch x1
-    (local.set $knife_id (call $item_spawn (i32.const 1) (global.get $ILOC_EQUIP_MELEE) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))
-    (i32.store (global.get $HDR_EQ_MELEE_ITEM) (local.get $knife_id))
-    (drop (call $item_spawn (i32.const 6) (global.get $ILOC_INVENTORY) (i32.const 1) (i32.const 0) (i32.const 2) (i32.const 0)))
-    (drop (call $item_spawn (i32.const 7) (global.get $ILOC_INVENTORY) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))
-    (drop (call $item_spawn (i32.const 4) (global.get $ILOC_INVENTORY) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))
+    ;; Starting Sector (0,0) guaranteed salvage around crossroads & ruins
+    (if (i32.and (i32.eqz (local.get $sx)) (i32.eqz (local.get $sy)))
+      (then
+        (drop (call $item_spawn (i32.const 5)  (global.get $ILOC_GROUND) (i32.const 33) (i32.const 32) (i32.const 2) (i32.const 0))) ;; Scrap Metal x2
+        (drop (call $item_spawn (i32.const 9)  (global.get $ILOC_GROUND) (i32.const 31) (i32.const 32) (i32.const 2) (i32.const 0))) ;; Wild Herbs x2
+        (drop (call $item_spawn (i32.const 12) (global.get $ILOC_GROUND) (i32.const 32) (i32.const 30) (i32.const 1) (i32.const 0))) ;; Canvas Backpack
+        (drop (call $item_spawn (i32.const 3)  (global.get $ILOC_GROUND) (i32.const 34) (i32.const 32) (i32.const 1) (i32.const 0))) ;; Scrap Crossbow
+        (drop (call $item_spawn (i32.const 14) (global.get $ILOC_GROUND) (i32.const 32) (i32.const 34) (i32.const 1) (i32.const 0))) ;; Canned Rations
+        (drop (call $item_spawn (i32.const 4)  (global.get $ILOC_GROUND) (i32.const 30) (i32.const 32) (i32.const 2) (i32.const 0))) ;; Wooden Branch x2
+        (drop (call $item_spawn (i32.const 13) (global.get $ILOC_GROUND) (i32.const 25) (i32.const 26) (i32.const 1) (i32.const 0))) ;; Iron Cleaver
+        (drop (call $item_spawn (i32.const 2)  (global.get $ILOC_GROUND) (i32.const 37) (i32.const 27) (i32.const 1) (i32.const 0))) ;; Rusty Pipe
+        (drop (call $item_spawn (i32.const 8)  (global.get $ILOC_GROUND) (i32.const 28) (i32.const 37) (i32.const 1) (i32.const 0))) ;; Herbal Salve
+      )
+    )
 
-    ;; Guaranteed pickups near spawn crossroads
-    (drop (call $item_spawn (i32.const 5)  (global.get $ILOC_GROUND) (i32.const 33) (i32.const 32) (i32.const 1) (i32.const 0))) ;; Scrap Metal
-    (drop (call $item_spawn (i32.const 9)  (global.get $ILOC_GROUND) (i32.const 31) (i32.const 32) (i32.const 2) (i32.const 0))) ;; Wild Herbs x2
-    (drop (call $item_spawn (i32.const 12) (global.get $ILOC_GROUND) (i32.const 32) (i32.const 30) (i32.const 1) (i32.const 0))) ;; Canvas Backpack
-    (drop (call $item_spawn (i32.const 3)  (global.get $ILOC_GROUND) (i32.const 34) (i32.const 32) (i32.const 1) (i32.const 0))) ;; Scrap Crossbow
-    (drop (call $item_spawn (i32.const 5)  (global.get $ILOC_GROUND) (i32.const 32) (i32.const 34) (i32.const 2) (i32.const 0))) ;; Scrap Metal x2
-    (drop (call $item_spawn (i32.const 4)  (global.get $ILOC_GROUND) (i32.const 30) (i32.const 32) (i32.const 2) (i32.const 0))) ;; Wooden Branch x2
-
-    ;; Inside the 3 central ruins
-    (drop (call $item_spawn (i32.const 13) (global.get $ILOC_GROUND) (i32.const 25) (i32.const 26) (i32.const 1) (i32.const 0))) ;; Iron Cleaver
-    (drop (call $item_spawn (i32.const 2)  (global.get $ILOC_GROUND) (i32.const 37) (i32.const 27) (i32.const 1) (i32.const 0))) ;; Rusty Pipe
-    (drop (call $item_spawn (i32.const 8)  (global.get $ILOC_GROUND) (i32.const 28) (i32.const 37) (i32.const 1) (i32.const 0))) ;; Herbal Salve
-
-    ;; Scatter 28 salvage stacks across the map
+    ;; Scatter 28 salvage & food stacks across the sector
     (local.set $n (i32.const 0))
     (local.set $tries (i32.const 0))
     (block $done
@@ -427,7 +453,7 @@
         (local.set $ly (i32.add (i32.const 2) (i32.rem_u (call $rng_next) (i32.const 60))))
         (if (call $world_is_passable (local.get $lx) (local.get $ly))
           (then
-            (local.set $roll (i32.rem_u (call $rng_next) (i32.const 10)))
+            (local.set $roll (i32.rem_u (call $rng_next) (i32.const 12)))
             (if (i32.lt_u (local.get $roll) (i32.const 3))
               (then (local.set $def (i32.const 4)))
               (else
@@ -439,7 +465,12 @@
                       (else
                         (if (i32.lt_u (local.get $roll) (i32.const 9))
                           (then (local.set $def (i32.const 9)))
-                          (else (local.set $def (i32.const 7)))
+                          (else
+                            (if (i32.lt_u (local.get $roll) (i32.const 11))
+                              (then (local.set $def (i32.const 14))) ;; Canned Rations
+                              (else (local.set $def (i32.const 7)))  ;; Clean Bandage
+                            )
+                          )
                         )
                       )
                     )
@@ -454,7 +485,24 @@
         (br $lp)
       )
     )
+  )
 
+  ;; Spawn starter kit (stacked!) + Sector (0,0) salvage.
+  (func $items_spawn_initial_world_loot
+    (local $knife_id i32)
+
+    (if (i32.le_s (i32.load (global.get $HDR_ITEM_DEF_COUNT)) (i32.const 0))
+      (then (return))
+    )
+
+    (local.set $knife_id (call $item_spawn (i32.const 1) (global.get $ILOC_EQUIP_MELEE) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))
+    (i32.store (global.get $HDR_EQ_MELEE_ITEM) (local.get $knife_id))
+    (drop (call $item_spawn (i32.const 6)  (global.get $ILOC_INVENTORY) (i32.const 1) (i32.const 0) (i32.const 2) (i32.const 0)))
+    (drop (call $item_spawn (i32.const 7)  (global.get $ILOC_INVENTORY) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))
+    (drop (call $item_spawn (i32.const 4)  (global.get $ILOC_INVENTORY) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0)))
+    (drop (call $item_spawn (i32.const 14) (global.get $ILOC_INVENTORY) (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 0))) ;; Starter Canned Rations
+
+    (call $items_spawn_sector_loot (i32.const 0) (i32.const 0))
     (call $items_recalc_stats)
   )
 
@@ -540,7 +588,7 @@
           (then
             (local.set $tags (call $idef_tags (call $item_def_id (local.get $id))))
             (local.set $qty  (call $item_qty (local.get $id)))
-            (if (i32.and (local.get $tool) (i32.ne (i32.and (local.get $tags) (local.get $tool)) (i32.const 0)))
+            (if (i32.ne (i32.and (local.get $tags) (local.get $tool)) (i32.const 0))
               (then (local.set $has_tool (i32.const 1)))
             )
             (if (call $item_is_craft_material (local.get $id))
@@ -1101,17 +1149,23 @@
     (i32.const 1)
   )
 
-  ;; Use ONE unit of a consumable medical item stack.
+  ;; Use ONE unit of a consumable medical or food item stack.
+  ;; Medical items heal HP (+Survival bonus & Field Medic perk) and stop Bleeding!
+  ;; Food items restore Hunger (+Stamina boost).
   (func $cmd_use_item (param $id i32) (result i32)
     (local $def_id i32)
+    (local $tags i32)
     (local $heal i32)
+    (local $hunger_add i32)
     (local $ap_cost i32)
     (local $hp i32)
     (local $max_hp i32)
     (local $new_hp i32)
-    (local $gained i32)
+    (local $gained_hp i32)
+    (local $cured_bleed i32)
     (local $pid i32)
     (local $qty i32)
+    (local $surv_lvl i32)
 
     (if (i32.or (i32.le_s (local.get $id) (i32.const 0)) (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
       (then (return (i32.const 0)))
@@ -1119,13 +1173,29 @@
     (if (i32.eqz (call $item_is_carried (local.get $id)))
       (then (return (i32.const 0)))
     )
-    (local.set $def_id (call $item_def_id (local.get $id)))
-    (local.set $heal (call $idef_heal (local.get $def_id)))
-    (if (i32.le_s (local.get $heal) (i32.const 0))
+    (local.set $def_id     (call $item_def_id (local.get $id)))
+    (local.set $tags       (call $idef_tags (local.get $def_id)))
+    (local.set $heal       (call $idef_heal (local.get $def_id)))
+    (local.set $hunger_add (call $idef_hunger (local.get $def_id)))
+    (if (i32.and (i32.le_s (local.get $heal) (i32.const 0)) (i32.le_s (local.get $hunger_add) (i32.const 0)))
       (then (return (i32.const 0)))
     )
 
-    (local.set $ap_cost (call $max_i32 (i32.const 60) (call $idef_ap_cost (local.get $def_id))))
+    (local.set $ap_cost (call $max_i32 (i32.const 50) (call $idef_ap_cost (local.get $def_id))))
+    (if (i32.ne (i32.and (local.get $tags) (global.get $TAG_MEDICAL)) (i32.const 0))
+      (then
+        ;; Survival skill & Field Medic perk scale medical healing & speed!
+        (local.set $surv_lvl (call $skill_level (global.get $SKILL_SURVIVAL)))
+        (local.set $heal (i32.add (local.get $heal) (i32.mul (i32.sub (local.get $surv_lvl) (i32.const 1)) (i32.const 4))))
+        (if (call $has_perk (global.get $PERK_FIELD_MEDIC))
+          (then
+            (local.set $heal (i32.div_s (i32.mul (local.get $heal) (i32.const 150)) (i32.const 100)))
+            (local.set $ap_cost (call $max_i32 (i32.const 40) (i32.sub (local.get $ap_cost) (i32.const 30))))
+          )
+        )
+      )
+    )
+
     (if (i32.eqz (call $ensure_player_ap (local.get $ap_cost) (i32.const 0)))
       (then (return (i32.const 0)))
     )
@@ -1134,10 +1204,34 @@
     (local.set $hp (i32.load (global.get $HDR_PLAYER_HP)))
     (local.set $max_hp (i32.load (global.get $HDR_PLAYER_MAX_HP)))
     (local.set $new_hp (call $min_i32 (local.get $max_hp) (i32.add (local.get $hp) (local.get $heal))))
-    (local.set $gained (i32.sub (local.get $new_hp) (local.get $hp)))
-
+    (local.set $gained_hp (i32.sub (local.get $new_hp) (local.get $hp)))
     (i32.store (global.get $HDR_PLAYER_HP) (local.get $new_hp))
     (i32.store16 (i32.add (global.get $ENT_HP_BASE) (i32.shl (local.get $pid) (i32.const 1))) (local.get $new_hp))
+
+    ;; Medical items cure active Bleeding!
+    (local.set $cured_bleed (i32.const 0))
+    (if (i32.and
+          (i32.ne (i32.and (local.get $tags) (global.get $TAG_MEDICAL)) (i32.const 0))
+          (i32.gt_s (i32.load (global.get $HDR_PLAYER_BLEED)) (i32.const 0)))
+      (then
+        (i32.store (global.get $HDR_PLAYER_BLEED) (i32.const 0))
+        (local.set $cured_bleed (i32.const 1))
+      )
+    )
+
+    ;; Food items restore Hunger (x10 scale) & Stamina
+    (if (i32.gt_s (local.get $hunger_add) (i32.const 0))
+      (then
+        (i32.store
+          (global.get $HDR_PLAYER_HUNGER)
+          (call $min_i32 (global.get $VITAL_MAX) (i32.add (i32.load (global.get $HDR_PLAYER_HUNGER)) (i32.mul (local.get $hunger_add) (i32.const 10))))
+        )
+        (i32.store
+          (global.get $HDR_PLAYER_STAMINA)
+          (call $min_i32 (global.get $VITAL_MAX) (i32.add (i32.load (global.get $HDR_PLAYER_STAMINA)) (i32.const 250)))
+        )
+      )
+    )
 
     ;; Consume 1 unit from stack
     (local.set $qty (call $item_qty (local.get $id)))
@@ -1153,7 +1247,11 @@
       (global.get $EVT_HEAL) (local.get $pid)
       (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
       (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
-      (local.get $gained) (local.get $def_id)
+      (local.get $gained_hp)
+      (i32.or (i32.shl (local.get $hunger_add) (i32.const 16)) (local.get $cured_bleed))
+    )
+    (if (i32.ne (i32.and (local.get $tags) (global.get $TAG_MEDICAL)) (i32.const 0))
+      (then (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 20)))
     )
     (call $spend_player_ap (local.get $ap_cost) (i32.const 0))
     (call $set_dirty (i32.or (global.get $DIRTY_INVENTORY) (i32.or (global.get $DIRTY_VITALS) (global.get $DIRTY_LOG))))
@@ -1194,6 +1292,7 @@
     (local $cap i32)
     (local $fit_qty i32)
     (local $drop_qty i32)
+    (local $chop_ap i32)
 
     (if (i32.ne (call $world_tile_wall (local.get $tx) (local.get $ty)) (global.get $WALL_TREE))
       (then (return (i32.const 0)))
@@ -1203,12 +1302,16 @@
     (if (i32.gt_s (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $tx) (local.get $ty)) (i32.const 1))
       (then (return (i32.const 0)))
     )
-    (if (i32.eqz (call $ensure_player_ap (global.get $COST_CHOP_AP) (i32.const 0)))
+    (local.set $chop_ap (select (i32.const 60) (global.get $COST_CHOP_AP) (call $has_perk (global.get $PERK_LUMBERJACK))))
+    (if (i32.eqz (call $ensure_player_ap (local.get $chop_ap) (i32.const 0)))
       (then (return (i32.const 0)))
     )
 
-    ;; Carrying a [SHARP] tool yields 2 Wood, else 1
+    ;; Carrying a [SHARP] tool yields 2 Wood (+1 extra with Lumberjack perk!)
     (local.set $qty (select (i32.const 2) (i32.const 1) (call $player_has_tag (global.get $TAG_SHARP))))
+    (if (call $has_perk (global.get $PERK_LUMBERJACK))
+      (then (local.set $qty (i32.add (local.get $qty) (i32.const 1))))
+    )
     (call $world_clear_tree (local.get $tx) (local.get $ty))
 
     ;; Fit as many branches as carry weight permits into pockets; drop any remainder onto the felled tile
@@ -1242,7 +1345,9 @@
       (local.get $qty)
       (i32.or (i32.shl (local.get $fit_qty) (i32.const 16)) (local.get $drop_qty))
     )
-    (call $spend_player_ap (global.get $COST_CHOP_AP) (i32.const 0))
+    (call $vitals_spend_stamina (i32.const 45))
+    (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 24))
+    (call $spend_player_ap (local.get $chop_ap) (i32.const 0))
     (call $set_dirty (i32.or (global.get $DIRTY_INVENTORY) (i32.or (global.get $DIRTY_RENDER) (global.get $DIRTY_LOG))))
     (i32.const 1)
   )
@@ -1272,6 +1377,19 @@
     (local.set $raddr (call $rdef_addr (local.get $recipe_id)))
     (local.set $out_def (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_OUT_DEF_ID))))
     (local.set $ap_cost (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_AP_COST))))
+    ;; Survival skill reduces crafting AP cost by 6% per level above 1 (min 50% of base)
+    (local.set $ap_cost
+      (call $max_i32
+        (i32.shr_u (local.get $ap_cost) (i32.const 1))
+        (i32.div_s
+          (i32.mul
+            (local.get $ap_cost)
+            (call $max_i32 (i32.const 50) (i32.sub (i32.const 100) (i32.mul (i32.sub (call $skill_level (global.get $SKILL_SURVIVAL)) (i32.const 1)) (i32.const 6))))
+          )
+          (i32.const 100)
+        )
+      )
+    )
     (local.set $req1    (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_TAG1))))
     (local.set $cnt1    (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_CNT1))))
     (local.set $req2    (i32.load (i32.add (local.get $raddr) (global.get $RDEF_OFF_REQ_TAG2))))
@@ -1297,6 +1415,7 @@
       (i32.load (global.get $HDR_PLAYER_X)) (i32.load (global.get $HDR_PLAYER_Y))
       (local.get $out_def) (local.get $recipe_id)
     )
+    (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 32))
     (call $spend_player_ap (local.get $ap_cost) (i32.const 0))
     (call $set_dirty (i32.or (global.get $DIRTY_INVENTORY) (global.get $DIRTY_LOG)))
     (i32.const 1)

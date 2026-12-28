@@ -177,11 +177,12 @@ entropy/
 - [x] Bitwise stack-aware tag-based crafting (`can_craft_recipe` & `CMD_CRAFT_RECIPE`) consuming ingredients across pockets & backpack while preserving tools, Pine Tree wood harvesting (`$cmd_chop_tree` with carry-cap overflow reporting), 1-scoop `CMD_PICKUP_ALL`, dedicated stable Inventory/Crafting drawer, and auto-appearing contextual **Nearby Loot** panel (`src/web/ui.js`, `src/web/item_icons.js`).
 - [x] Readability, terrain & visual polish: WebGL2 X-ray silhouette pass (`gl.depthFunc(gl.GREATER)`) revealing loot, corpses, player & visible hostiles behind trees/walls; grounded depth-sorted isometric path shader with animated marching chevrons & corner-bracket cursor; shoulder-height aerial laser/tracer pass; acoustic sonar pings (`SPRITE_SOUND_PING`); visually held weapons & backpack on the player sprite; high-contrast pill combat popups showing `% hit`; distinct terrain AP costs (Road 75 / Stone 90 / Grass 105 / Mud 180) with live terrain & exact turn-count hover readouts.
 
-### Phase 4 — Survival Vitals, Skill Trees & Open-World Streaming *(Next Up)*
-- [ ] Survival vitals (stamina, hunger, thirst, wounds/bleeding) advancing with `world_tick`.
-- [ ] Usage-based XP + skill tree data & UI panel affecting tick costs, accuracy, and recipe/ability unlocks.
-- [ ] Dynamic chunk streaming & unloading + procedural open-world generation.
-- [ ] Versioned binary Save/Load straight from WASM simulation arenas.
+### Phase 4 — Survival Vitals, Skill Trees & Open-World Streaming *(Complete)*
+- [x] Survival vitals (`HDR_PLAYER_HUNGER`, `HDR_PLAYER_STAMINA`, `HDR_PLAYER_BLEED`) advancing deterministically with `world_tick` (`src/wat/skills.wat`), edible rations/herbs/trail meals (`data/items.json`, `data/recipes.json`), and bleeding wounds cured by medical items.
+- [x] Usage-based XP & 4-branch / 8-perk Skill Tree (`data/skills.json`, `src/wat/skills.wat`, `#skills-panel` via `K`) affecting terrain AP costs (`Mud Runner`), carry cap & AP (`Pack Mule`), melee/ranged damage & crits (`Heavy Strike`, `Deadeye`), max HP & bleed resistance (`Iron Skin`), range & accuracy (`Steady Aim`), harvesting (`Lumberjack`), and healing (`Field Medic`).
+- [x] Deterministic procedural open-world sector streaming (`$world_generate_sector`, `$stream_to_sector` on map edges `x=0/63` or `y=0/63`) with difficulty scaling by Manhattan distance from Sector `(0, 0)`, preserving player gear, inventory, vitals, and skills seamlessly across sectors.
+- [x] Versioned binary Save/Load (`src/web/save_manager.js`, `F5` Save / `F9` Load to IndexedDB + `post_load_refresh` WASM export) snapshotting authoritative WASM simulation arenas directly with ABI version validation.
+- [x] Inventory/Crafting/Nearby UX upgrade: top-left auto-appearing **Nearby Loot** bar, clearly framed **Equipped Gear** vs **Pockets** vs **Backpack** cards inside Inventory, simultaneous side-by-side **Inventory (`I`) + Crafting (`B`)** panels, and live green/red per-ingredient crafting checklists (`✓ 2/2 [METAL]`).
 
 ---
 
@@ -193,3 +194,4 @@ entropy/
 * **2026-12-27:** Completed **Phase 2** — built SoA ECS entity pool (`ecs.wat`), Bresenham LOS & 3-state Fog of War with auto-walk danger interrupts (`fov.wat`), dynamic tick-based NPC timeline AI & melee/ranged combat (`turn.wat`), Fog of War & enemy HP-bar shaders + targeting laser/tracers/floating combat popups (`renderer.js`, `main.js`), and 7 passing headless WASM tests.
 * **2026-12-27:** Initialized Git repository and pushed Phases 0–2 to `https://github.com/hobnobdesign/entropy.git`.
 * **2026-12-27:** Completed **Phase 3** — built JSON→binary data packer (`data/items.json`, `data/recipes.json`, `data_packer.js`), runtime items/equipment/nested backpack & bitwise tag-based crafting (`items.wat`, `ui.js`), WebGL2 X-ray behind-wall silhouette pass & acoustic sonar pings (`renderer.js`), world-anchored animated damage/heal/loot popups (`main.js`), and 6 passing headless WASM tests. Ready for **Phase 4**.
+* **2026-12-27:** Completed **Phase 4** + Inventory/Crafting UX overhaul — moved **Nearby Loot** to top-left, framed **Equipped Gear** vs **Pockets** vs **Backpack** cards, enabled side-by-side **Inventory + Crafting** with live green/red ingredient checklists, added Hunger/Stamina/Bleeding vitals (`skills.wat`), 4 usage-based skills & 8-perk Skill Tree (`K`), deterministic open-world edge-streaming across procedural sectors `(sx, sy)`, IndexedDB binary Save/Load (`F5`/`F9`), and 14 passing headless WASM tests.

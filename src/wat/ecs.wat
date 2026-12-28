@@ -232,22 +232,55 @@
     (i32.const 1)
   )
 
-  ;; Spawn initial hostile wildlife/raiders across the ruins and outskirts (safely outside spawn plaza).
-  (func $ecs_spawn_initial_enemies
+  ;; Clear all NPCs & corpses (slots 2..MAX_ENTITIES-1) when streaming into a new open-world sector,
+  ;; preserving player slot 1 completely!
+  (func $ecs_clear_npcs_for_sector
+    (local $id i32)
+    (local.set $id (i32.const 2))
+    (block $done
+      (loop $lp
+        (br_if $done (i32.ge_s (local.get $id) (global.get $MAX_ENTITIES)))
+        (call $ent_set_flags (local.get $id) (i32.const 0))
+        (i32.store8  (i32.add (global.get $ENT_SEEN_BASE) (local.get $id)) (i32.const 0))
+        (i32.store16 (i32.add (global.get $ENT_RENDER_IDX_BASE) (i32.shl (local.get $id) (i32.const 1))) (i32.const -1))
+        (local.set $id (i32.add (local.get $id) (i32.const 1)))
+        (br $lp)
+      )
+    )
+    (i32.store (global.get $HDR_ENTITY_COUNT) (i32.const 1))
+  )
+
+  ;; Spawn hostiles for a sector (scales HP & damage gently with distance from Sector (0,0)).
+  (func $ecs_spawn_sector_enemies (param $sx i32) (param $sy i32)
     (local $n i32)
     (local $tries i32)
     (local $ex i32)
     (local $ey i32)
+    (local $px i32)
+    (local $py i32)
     (local $dist i32)
     (local $roll i32)
     (local $id i32)
+    (local $tier i32)
+    (local $hp_bonus i32)
+    (local $dmg_bonus i32)
 
-    ;; Guarantee 3 interesting tactical encounters near the central ruins (just outside starting LOS/plaza)
-    (drop (call $ecs_spawn (i32.const 0) (i32.const 26) (i32.const 27) (global.get $KIND_SCAVENGER) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 45) (i32.const 90)  (i32.const 12)))
-    (drop (call $ecs_spawn (i32.const 0) (i32.const 39) (i32.const 28) (global.get $KIND_SCOUT)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 32) (i32.const 118) (i32.const 9)))
-    (drop (call $ecs_spawn (i32.const 0) (i32.const 30) (i32.const 38) (global.get $KIND_BRUTE)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 75) (i32.const 75)  (i32.const 18)))
+    (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+    (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+    (local.set $tier (i32.add (call $abs_i32 (local.get $sx)) (call $abs_i32 (local.get $sy))))
+    (local.set $hp_bonus (i32.mul (local.get $tier) (i32.const 8)))
+    (local.set $dmg_bonus (i32.mul (local.get $tier) (i32.const 2)))
 
-    ;; Scatter 15 additional roaming hostiles across the 64x64 map (at least 12 tiles from spawn)
+    ;; Classic guaranteed ruin encounters in starting Sector (0, 0)
+    (if (i32.and (i32.eqz (local.get $sx)) (i32.eqz (local.get $sy)))
+      (then
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 26) (i32.const 27) (global.get $KIND_SCAVENGER) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 45) (i32.const 90)  (i32.const 12)))
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 39) (i32.const 28) (global.get $KIND_SCOUT)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 32) (i32.const 118) (i32.const 9)))
+        (drop (call $ecs_spawn (i32.const 0) (i32.const 30) (i32.const 38) (global.get $KIND_BRUTE)     (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE) (i32.const 75) (i32.const 75)  (i32.const 18)))
+      )
+    )
+
+    ;; Scatter 15 roaming hostiles safely away from the player's entry tile
     (local.set $n (i32.const 0))
     (local.set $tries (i32.const 0))
     (block $done
@@ -260,8 +293,8 @@
         (local.set $ey (i32.add (i32.const 3) (i32.rem_u (call $rng_next) (i32.const 58))))
         (local.set $dist
           (i32.add
-            (call $abs_i32 (i32.sub (local.get $ex) (i32.const 32)))
-            (call $abs_i32 (i32.sub (local.get $ey) (i32.const 32)))
+            (call $abs_i32 (i32.sub (local.get $ex) (local.get $px)))
+            (call $abs_i32 (i32.sub (local.get $ey) (local.get $py)))
           )
         )
 
@@ -272,19 +305,19 @@
               (then
                 (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
                   (global.get $KIND_SCAVENGER) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE)
-                  (i32.const 45) (i32.const 90) (i32.const 12)))
+                  (i32.add (i32.const 45) (local.get $hp_bonus)) (i32.const 90) (i32.add (i32.const 12) (local.get $dmg_bonus))))
               )
               (else
                 (if (i32.lt_u (local.get $roll) (i32.const 8))
                   (then
                     (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
                       (global.get $KIND_SCOUT) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE)
-                      (i32.const 32) (i32.const 118) (i32.const 9)))
+                      (i32.add (i32.const 32) (local.get $hp_bonus)) (i32.const 118) (i32.add (i32.const 9) (local.get $dmg_bonus))))
                   )
                   (else
                     (local.set $id (call $ecs_spawn (i32.const 0) (local.get $ex) (local.get $ey)
                       (global.get $KIND_BRUTE) (global.get $FACTION_HOSTILE) (global.get $EFLAG_HOSTILE)
-                      (i32.const 75) (i32.const 75) (i32.const 18)))
+                      (i32.add (i32.const 75) (local.get $hp_bonus)) (i32.const 75) (i32.add (i32.const 18) (local.get $dmg_bonus))))
                   )
                 )
               )

@@ -2,13 +2,20 @@ import { LAYOUT } from "./generated_layout.js";
 import { WasmBridge } from "./wasm_bridge.js";
 import { IsoRenderer } from "./renderer.js";
 import { DrawerUI } from "./ui.js";
+import { saveToIndexedDB, loadFromIndexedDB } from "./save_manager.js";
 
 const dom = {
   canvas:          document.getElementById("gl-canvas"),
   hitVignette:     document.getElementById("hit-vignette"),
   fxLayer:         document.getElementById("fx-layer"),
+  sectorBadge:     document.getElementById("stat-sector"),
+  bleedBadge:      document.getElementById("bleed-badge"),
   hpText:          document.getElementById("stat-hp"),
   hpFill:          document.getElementById("hp-bar-fill"),
+  hungerText:      document.getElementById("stat-hunger"),
+  hungerFill:      document.getElementById("hunger-bar-fill"),
+  staminaText:     document.getElementById("stat-stamina"),
+  staminaFill:     document.getElementById("stamina-bar-fill"),
   turn:            document.getElementById("stat-turn"),
   apText:          document.getElementById("stat-ap"),
   apFill:          document.getElementById("ap-bar-fill"),
@@ -20,10 +27,16 @@ const dom = {
   gameoverBanner:  document.getElementById("gameover-banner"),
   gameoverSummary: document.getElementById("gameover-summary"),
   logList:         document.getElementById("log-list"),
-  drawer:          document.getElementById("side-drawer"),
-  drawerTitle:     document.getElementById("drawer-title"),
-  drawerBody:      document.getElementById("drawer-body"),
-  btnDrawerClose:  document.getElementById("btn-drawer-close"),
+  invPanel:        document.getElementById("inventory-panel"),
+  invBody:         document.getElementById("inventory-body"),
+  btnInvClose:     document.getElementById("btn-inv-close"),
+  craftPanel:      document.getElementById("crafting-panel"),
+  craftBody:       document.getElementById("crafting-body"),
+  btnCraftClose:   document.getElementById("btn-craft-close"),
+  skillsPanel:     document.getElementById("skills-panel"),
+  skillsTitle:     document.getElementById("skills-title"),
+  skillsBody:      document.getElementById("skills-body"),
+  btnSkillsClose:  document.getElementById("btn-skills-close"),
   proximityPanel:  document.getElementById("proximity-panel"),
   proximityTitle:  document.getElementById("proximity-title"),
   proximityBody:   document.getElementById("proximity-body"),
@@ -31,9 +44,13 @@ const dom = {
   btnPickup:       document.getElementById("btn-pickup"),
   btnInv:          document.getElementById("btn-inv"),
   btnCraft:        document.getElementById("btn-craft"),
+  btnSkills:       document.getElementById("btn-skills"),
   btnShoot:        document.getElementById("btn-shoot"),
   btnEndTurn:      document.getElementById("btn-end-turn"),
+  btnSave:         document.getElementById("btn-save"),
+  btnLoad:         document.getElementById("btn-load"),
   btnRestart:      document.getElementById("btn-restart"),
+  btnGoLoad:       document.getElementById("btn-gameover-load"),
   btnGoRestart:    document.getElementById("btn-gameover-restart"),
 };
 
@@ -70,10 +87,6 @@ function appendLog(tick, text, className = "") {
   }
 }
 
-/**
- * Simulate exact turn count & steps-this-turn over A* path steps,
- * accounting for per-tile terrain/diagonal AP costs and turn rollover.
- */
 function simulatePathTurns(steps, currentAp, maxAp) {
   if (!steps.length) return { turns: 0, stepsThisTurn: 0 };
   let rem = currentAp;
@@ -91,13 +104,16 @@ function simulatePathTurns(steps, currentAp, maxAp) {
 }
 
 async function boot() {
-  const [bridge, itemsJson, recipesJson] = await Promise.all([
+  const [bridge, itemsJson, recipesJson, skillsJson] = await Promise.all([
     WasmBridge.load("/build/game.wasm"),
     fetch("/data/items.json", { cache: "no-store" }).then((r) => r.json()),
     fetch("/data/recipes.json", { cache: "no-store" }).then((r) => r.json()),
+    fetch("/data/skills.json", { cache: "no-store" }).then((r) => r.json()),
   ]);
 
   const itemMap = new Map(itemsJson.map((it) => [it.id, it]));
+  const skillMap = new Map(skillsJson.skills.map((s) => [s.id, s]));
+  const perkMap = new Map(skillsJson.perks.map((p) => [p.id, p]));
   bridge.packGameData(itemsJson, recipesJson);
 
   const renderer = new IsoRenderer(dom.canvas);
@@ -140,7 +156,6 @@ async function boot() {
       }
       const u = p.age / p.dur;
       const screen = renderer.tileToScreen(p.wx, p.wy);
-      // Punchy pop-in -> crisp readable apex hold -> smooth fade
       const scale = u < 0.14 ? 0.72 + (u / 0.14) * 0.48 : 1.20 - Math.min(0.20, (u - 0.14) * 0.40);
       const riseEase = 1 - Math.pow(1 - Math.min(1, u * 1.35), 2);
       const risePx = (32 + riseEase * 48) * Math.max(0.9, renderer.camera.zoom * 0.85);
@@ -152,7 +167,7 @@ async function boot() {
     }
   }
 
-  const drawerUI = new DrawerUI(dom, itemMap, recipesJson, (action, id) => {
+  const drawerUI = new DrawerUI(dom, itemMap, recipesJson, skillsJson, (action, id) => {
     if (action === "pickup") bridge.queueCommand(LAYOUT.CMD_PICKUP_ITEM, id);
     else if (action === "pickup_all") bridge.queueCommand(LAYOUT.CMD_PICKUP_ALL);
     else if (action === "drop") bridge.queueCommand(LAYOUT.CMD_DROP_ITEM, id);
@@ -160,6 +175,7 @@ async function boot() {
     else if (action === "use") bridge.queueCommand(LAYOUT.CMD_USE_ITEM, id);
     else if (action === "stash") bridge.queueCommand(LAYOUT.CMD_STASH_ITEM, id);
     else if (action === "craft") bridge.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, id);
+    else if (action === "unlock_perk") bridge.queueCommand(LAYOUT.CMD_UNLOCK_PERK, id);
     else return;
     bridge.step();
     handleEvents();
@@ -189,22 +205,61 @@ async function boot() {
     playerVis.y = py;
     renderer.centerOnTile(px, py);
 
-    appendLog(0, "Explore the ruins: Road 75 AP · Grass 105 AP · Mud 180 AP. Loot fallen bodies (G), Inventory (I), Craft (B).");
+    appendLog(0, "Phase 4 online: Survival Vitals, Skills (K, +1 starter point!), Infinite Sectors, & Save/Load (F5/F9).");
     syncDirtyState();
+  }
+
+  async function doQuickSave() {
+    try {
+      const bytes = await saveToIndexedDB(bridge.memory.buffer);
+      const tick = bridge.readHdr(LAYOUT.HDR_WORLD_TICK);
+      appendLog(tick, `Game saved (${Math.round(bytes / 1024)} KiB snapshot).`, "good");
+      spawnPopup(playerVis.x, playerVis.y, "SAVED!", "heal", 1.1);
+    } catch (err) {
+      appendLog(0, `Save failed: ${err.message}`, "warn");
+    }
+  }
+
+  async function doQuickLoad() {
+    try {
+      const savedAt = await loadFromIndexedDB(bridge.memory.buffer);
+      if (!savedAt) {
+        appendLog(0, "No saved game found yet (press F5 or Save first).", "warn");
+        return;
+      }
+      bridge.postLoadRefresh();
+      entityTweens.clear();
+      activeTracers.length = 0;
+      pendingClick = null;
+      dom.gameoverBanner.classList.add("hidden");
+
+      const px = bridge.readHdr(LAYOUT.HDR_PLAYER_X);
+      const py = bridge.readHdr(LAYOUT.HDR_PLAYER_Y);
+      playerVis.x = px;
+      playerVis.y = py;
+      renderer.centerOnTile(px, py);
+      syncDirtyState();
+      appendLog(bridge.readHdr(LAYOUT.HDR_WORLD_TICK), "Saved game restored from binary snapshot!", "good");
+      spawnPopup(px, py, "LOADED!", "levelup", 1.2);
+    } catch (err) {
+      appendLog(0, `Load failed: ${err.message}`, "warn");
+    }
   }
 
   function getActiveCombatAp() {
     const eqMelee = bridge.readHdr(LAYOUT.HDR_EQ_MELEE_ITEM);
     const eqRanged = bridge.readHdr(LAYOUT.HDR_EQ_RANGED_ITEM);
+    const perkMask = bridge.readHdr(LAYOUT.HDR_PERK_MASK) >>> 0;
     const items = bridge.readAllItems();
     const mItem = items.find((i) => i.id === eqMelee);
     const rItem = items.find((i) => i.id === eqRanged);
     const mDef = mItem ? itemMap.get(mItem.defId) : null;
     const rDef = rItem ? itemMap.get(rItem.defId) : null;
+    const steadyBonus = (perkMask & LAYOUT.PERK_STEADY_AIM) ? 1 : 0;
     return {
       meleeAp: mDef?.apCost || LAYOUT.COST_MELEE_AP,
       rangedAp: rDef?.apCost || LAYOUT.COST_RANGED_AP,
-      rangedRange: rDef?.range || LAYOUT.RANGED_MAX_RANGE,
+      rangedRange: (rDef?.range || LAYOUT.RANGED_MAX_RANGE) + steadyBonus,
     };
   }
 
@@ -237,7 +292,6 @@ async function boot() {
         a: validShot ? 0.78 : 0.38,
       });
     } else if (lastPreview.len > 0) {
-      // Ground-plane world-space path trail with cumulative tile distance for marching chevrons
       let prevX = playerVis.x;
       let prevY = playerVis.y;
       let cumDist = 0;
@@ -247,7 +301,6 @@ async function boot() {
         const thisTurn = s.cumCost <= ap;
         groundSegs.push({
           x0: prevX, y0: prevY, x1: s.x, y1: s.y,
-          // Earthy weathered-teal for this turn; warm sandstone-amber for future turns
           r: thisTurn ? 0.42 : 0.92,
           g: thisTurn ? 0.88 : 0.64,
           b: thisTurn ? 0.80 : 0.30,
@@ -317,7 +370,7 @@ async function boot() {
         const spend = Math.min(ap, meleeAp);
         dom.apPreview.style.left = `${((ap - spend) / Math.max(1, maxAp)) * 100}%`;
         dom.apPreview.style.width = `${(spend / Math.max(1, maxAp)) * 100}%`;
-        dom.path.textContent = `Melee ${name}${hpTag} · ${meleeAp} AP · ${hitChance}% hit`;
+        dom.path.textContent = `Melee ${name}${hpTag} · ${hitChance}%`;
         dom.path.className = "blocked";
         if (mouseOnCanvas) {
           dom.cursorBadge.textContent = `Melee ${name}${hpTag} · ${hitChance}% hit (${meleeAp} AP)`;
@@ -330,7 +383,7 @@ async function boot() {
         const spend = Math.min(ap, rangedAp);
         dom.apPreview.style.left = `${((ap - spend) / Math.max(1, maxAp)) * 100}%`;
         dom.apPreview.style.width = `${(spend / Math.max(1, maxAp)) * 100}%`;
-        dom.path.textContent = `Shoot ${name}${hpTag} · ${rangedAp} AP · ${hitChance}% hit`;
+        dom.path.textContent = `Shoot ${name}${hpTag} · ${hitChance}%`;
         dom.path.className = "blocked";
         if (mouseOnCanvas) {
           dom.cursorBadge.textContent = `Shoot ${name}${hpTag} · ${hitChance}% hit (${rangedAp} AP)`;
@@ -339,7 +392,7 @@ async function boot() {
       } else {
         dom.apPreview.style.width = "0%";
         const reason = dist > rangedRange ? "Out of range" : (dist === 0 ? "Self" : "No LOS");
-        dom.path.textContent = `${name}${hpTag} · ${reason}`;
+        dom.path.textContent = `${name} · ${reason}`;
         dom.path.className = "blocked";
         if (mouseOnCanvas) {
           dom.cursorBadge.textContent = `${name}${hpTag} · ${reason}`;
@@ -362,8 +415,9 @@ async function boot() {
 
     if (!lastPreview.reachable) {
       if (wallId === LAYOUT.WALL_TREE) {
+        const chopAp = (bridge.readHdr(LAYOUT.HDR_PERK_MASK) & LAYOUT.PERK_LUMBERJACK) ? 60 : LAYOUT.COST_CHOP_AP;
         const msg = dist <= 1
-          ? `Pine Tree · Click to chop (${LAYOUT.COST_CHOP_AP} AP · +Wood)`
+          ? `Pine Tree · Click to chop (${chopAp} AP · +Wood)`
           : `Pine Tree · Walk adjacent to chop for Wood`;
         dom.path.textContent = msg;
         dom.path.className = "ok";
@@ -373,7 +427,7 @@ async function boot() {
         }
         return;
       }
-      dom.path.textContent = terrainLabel ? `Blocked (${terrainLabel})` : "Unseen / Blocked";
+      dom.path.textContent = terrainLabel ? `Blocked (${terrainLabel})` : "Unseen";
       dom.path.className = "blocked";
       if (mouseOnCanvas) {
         dom.cursorBadge.textContent = terrainLabel ? `Blocked · ${terrainLabel}` : "Blocked";
@@ -383,27 +437,29 @@ async function boot() {
     }
 
     if (lastPreview.len === 0) {
-      dom.path.textContent = `Standing${terrainSuffix}`;
+      dom.path.textContent = terrainLabel || "Standing";
       dom.path.className = "ok";
       dom.cursorBadge.classList.add("hidden");
       return;
     }
 
+    const isBorder = hx === 0 || hx === LAYOUT.WORLD_W - 1 || hy === 0 || hy === LAYOUT.WORLD_H - 1;
+    const borderTag = isBorder ? " → Next Sector" : "";
     const { turns, stepsThisTurn } = simulatePathTurns(lastPreview.steps, ap, maxAp);
     const turnWord = turns === 1 ? "1 turn" : `${turns} turns`;
 
     if (turns === 1) {
-      dom.path.textContent = `${turnWord} · ${lastPreview.totalCost} AP (${lastPreview.len}t)${terrainSuffix}`;
+      dom.path.textContent = `${turnWord} · ${lastPreview.totalCost} AP${borderTag}`;
       dom.path.className = "ok";
       if (mouseOnCanvas) {
-        dom.cursorBadge.textContent = `${turnWord} · ${lastPreview.totalCost} AP${terrainSuffix}`;
+        dom.cursorBadge.textContent = `${turnWord} · ${lastPreview.totalCost} AP${terrainSuffix}${borderTag}`;
         dom.cursorBadge.className = "cursor-badge ok";
       }
     } else {
-      dom.path.textContent = `${turnWord} · ${lastPreview.totalCost} AP (${lastPreview.len}t)${terrainSuffix}`;
+      dom.path.textContent = `${turnWord} · ${lastPreview.totalCost} AP${borderTag}`;
       dom.path.className = "multi";
       if (mouseOnCanvas) {
-        dom.cursorBadge.textContent = `${turnWord} · ${lastPreview.totalCost} AP (${stepsThisTurn}/${lastPreview.len} now)${terrainSuffix}`;
+        dom.cursorBadge.textContent = `${turnWord} · ${lastPreview.totalCost} AP (${stepsThisTurn}/${lastPreview.len} now)${terrainSuffix}${borderTag}`;
         dom.cursorBadge.className = "cursor-badge multi";
       }
     }
@@ -424,6 +480,14 @@ async function boot() {
           playerVis.x = ev.x0;
           playerVis.y = ev.y0;
         }
+      } else if (ev.type === LAYOUT.EVT_SECTOR_CHANGED) {
+        entityTweens.clear();
+        pendingClick = null;
+        playerVis.x = ev.x1;
+        playerVis.y = ev.y1;
+        renderer.centerOnTile(ev.x1, ev.y1);
+        appendLog(tick, `Entered Sector (${ev.x0}, ${ev.y0})!`, "good");
+        spawnPopup(ev.x1, ev.y1, `SECTOR (${ev.x0}, ${ev.y0})`, "levelup", 1.5);
       } else if (ev.type === LAYOUT.EVT_DANGER_SPOTTED) {
         const name = KIND_NAMES[ev.value] || "Hostile";
         pendingClick = null;
@@ -467,6 +531,10 @@ async function boot() {
         } else {
           appendLog(tick, `Fired shot at (${ev.x1}, ${ev.y1}).`);
         }
+      } else if (ev.type === LAYOUT.EVT_BLEED_TICK) {
+        appendLog(tick, `Wound/starvation deals ${ev.value} damage! Use a Bandage or eat food.`, "combat");
+        spawnPopup(ev.x0, ev.y0, `-${ev.value} BLEED`, "dmg-player", 1.25);
+        flashDamageVignette();
       } else if (ev.type === LAYOUT.EVT_ENTITY_DIED) {
         entityTweens.delete(ev.actorId);
         if (ev.actorId === playerId) {
@@ -477,7 +545,7 @@ async function boot() {
           dom.gameoverBanner.classList.remove("hidden");
         } else {
           const name = KIND_NAMES[ev.value] || "Hostile";
-          appendLog(tick, `${name} slain! Walk over their body to loot it (G / I).`, "good");
+          appendLog(tick, `${name} slain! Step near the body to loot it.`, "good");
           spawnPopup(ev.x0, ev.y0, "KILL!", "kill", 1.45);
         }
       } else if (ev.type === LAYOUT.EVT_ITEM_PICKED) {
@@ -492,9 +560,15 @@ async function boot() {
         const def = itemMap.get(ev.value);
         appendLog(tick, `Equipped ${def ? def.name : "gear"}.`);
       } else if (ev.type === LAYOUT.EVT_HEAL) {
-        const def = itemMap.get(ev.flags);
-        appendLog(tick, `Used ${def ? def.name : "medical item"} (+${ev.value} HP).`, "good");
-        spawnPopup(ev.x0, ev.y0, `+${ev.value} HP`, "heal", 1.3);
+        const hungerAdd = (ev.flags >>> 16) & 0xFFFF;
+        const curedBleed = (ev.flags & 1) !== 0;
+        const parts = [];
+        if (ev.value > 0) parts.push(`+${ev.value} HP`);
+        if (hungerAdd > 0) parts.push(`+${hungerAdd}% Food`);
+        if (curedBleed) parts.push("Bleed Stopped");
+        const label = parts.join(" · ") || "Restored";
+        appendLog(tick, `Consumed item (${label}).`, "good");
+        spawnPopup(ev.x0, ev.y0, label, "heal", 1.35);
       } else if (ev.type === LAYOUT.EVT_CRAFTED) {
         const def = itemMap.get(ev.value);
         const name = def ? def.name : "Item";
@@ -504,17 +578,27 @@ async function boot() {
         const pocketed = (ev.flags >>> 16) & 0xFFFF;
         const dropped = ev.flags & 0xFFFF;
         if (dropped === 0) {
-          appendLog(tick, `Felled Pine Tree (+${pocketed} Wooden Branch added to pockets).`, "good");
+          appendLog(tick, `Felled Pine Tree (+${pocketed} Wooden Branch in pockets).`, "good");
           spawnPopup(ev.x0, ev.y0, `+${pocketed} Wood`, "loot", 1.25);
         } else if (pocketed > 0) {
-          appendLog(tick, `Felled Pine Tree: +${pocketed} Wood pocketed, ${dropped} dropped on ground (carry cap full).`, "warn");
+          appendLog(tick, `Felled Pine Tree: +${pocketed} Wood pocketed, ${dropped} dropped (carry cap full).`, "warn");
           spawnPopup(ev.x0, ev.y0, `+${pocketed} Wood (${dropped} dropped)`, "alert", 1.4);
         } else {
-          appendLog(tick, `Felled Pine Tree: ${dropped} Wooden Branch dropped on ground — carry weight full!`, "warn");
+          appendLog(tick, `Felled Pine Tree: ${dropped} Wooden Branch dropped — carry cap full!`, "warn");
           spawnPopup(ev.x0, ev.y0, `${dropped} Wood dropped (full!)`, "alert", 1.45);
         }
+      } else if (ev.type === LAYOUT.EVT_LEVEL_UP) {
+        const sk = skillMap.get(ev.value);
+        const sname = sk ? sk.name : "Skill";
+        appendLog(tick, `LEVEL UP! ${sname} reached Lv.${ev.flags} (+1 Skill Point! Press K).`, "good");
+        spawnPopup(ev.x0, ev.y0, `${sname.toUpperCase()} LV.${ev.flags}!`, "levelup", 1.6);
+      } else if (ev.type === LAYOUT.EVT_PERK_UNLOCKED) {
+        const pk = perkMap.get(ev.value);
+        const pname = pk ? pk.name : "Perk";
+        appendLog(tick, `Unlocked Perk: ${pname}!`, "good");
+        spawnPopup(ev.x0, ev.y0, `PERK: ${pname}`, "levelup", 1.45);
       } else if (ev.type === LAYOUT.EVT_OVERBURDENED) {
-        appendLog(tick, `Too heavy (${ev.value}w) — equip a Canvas Backpack or drop gear!`, "warn");
+        appendLog(tick, `Too heavy (${ev.value}w) — equip Canvas Backpack or drop gear!`, "warn");
       } else if (ev.type === LAYOUT.EVT_TURN_ENDED) {
         appendLog(tick, `Turn ${ev.x1} — AP refilled (${ev.y1}).`);
       } else if (ev.type === LAYOUT.EVT_PATH_BLOCKED) {
@@ -552,18 +636,29 @@ async function boot() {
     if (dirty & (LAYOUT.DIRTY_HEADER | LAYOUT.DIRTY_VITALS)) {
       const hp = bridge.readHdr(LAYOUT.HDR_PLAYER_HP);
       const maxHp = bridge.readHdr(LAYOUT.HDR_PLAYER_MAX_HP);
+      const hunger = bridge.readHdr(LAYOUT.HDR_PLAYER_HUNGER);
+      const stam = bridge.readHdr(LAYOUT.HDR_PLAYER_STAMINA);
+      const bleed = bridge.readHdr(LAYOUT.HDR_PLAYER_BLEED);
       const ap = bridge.readHdr(LAYOUT.HDR_PLAYER_AP);
       const maxAp = bridge.readHdr(LAYOUT.HDR_PLAYER_MAX_AP);
+      const sx = bridge.readHdr(LAYOUT.HDR_SECTOR_X);
+      const sy = bridge.readHdr(LAYOUT.HDR_SECTOR_Y);
 
-      dom.hpText.textContent = `${hp} / ${maxHp}`;
+      dom.sectorBadge.textContent = `Sector ${sx}, ${sy}`;
+      dom.bleedBadge.classList.toggle("hidden", bleed <= 0);
+      dom.hpText.textContent = `${hp}/${maxHp}`;
       dom.hpFill.style.width = `${Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100))}%`;
+      dom.hungerText.textContent = `${Math.round(hunger / 10)}%`;
+      dom.hungerFill.style.width = `${Math.max(0, Math.min(100, hunger / 10))}%`;
+      dom.staminaText.textContent = `${Math.round(stam / 10)}%`;
+      dom.staminaFill.style.width = `${Math.max(0, Math.min(100, stam / 10))}%`;
       dom.turn.textContent = String(bridge.readHdr(LAYOUT.HDR_TURN_NUMBER));
-      dom.apText.textContent = `${ap} / ${maxAp}`;
+      dom.apText.textContent = `${ap}/${maxAp}`;
       dom.apFill.style.width = `${Math.max(0, Math.min(100, (ap / Math.max(1, maxAp)) * 100))}%`;
       dom.kills.textContent = String(bridge.readHdr(LAYOUT.HDR_KILLS));
     }
 
-    if (dirty & (LAYOUT.DIRTY_INVENTORY | LAYOUT.DIRTY_HEADER)) {
+    if (dirty & (LAYOUT.DIRTY_INVENTORY | LAYOUT.DIRTY_SKILLS | LAYOUT.DIRTY_HEADER)) {
       drawerUI.render(bridge);
     }
 
@@ -587,7 +682,6 @@ async function boot() {
     handleEvents();
   }
 
-  // Input handlers
   const keys = new Set();
   let dragging = false;
   let lastMouseX = 0;
@@ -604,18 +698,27 @@ async function boot() {
     } else if (e.code === "KeyG") {
       dispatchQuickPickup();
     } else if (e.code === "KeyI") {
-      drawerUI.toggleTab("inventory");
+      drawerUI.toggleInventory();
       drawerUI.render(bridge);
     } else if (e.code === "KeyB") {
-      drawerUI.toggleTab("crafting");
+      drawerUI.toggleCrafting();
+      drawerUI.render(bridge);
+    } else if (e.code === "KeyK") {
+      drawerUI.toggleSkills();
       drawerUI.render(bridge);
     } else if (e.code === "KeyC") {
       renderer.centerOnTile(playerVis.x, playerVis.y);
     } else if (e.code === "KeyR") {
       startNewRun((runSeed + 97) | 0);
+    } else if (e.code === "F5") {
+      e.preventDefault();
+      doQuickSave();
+    } else if (e.code === "F9") {
+      e.preventDefault();
+      doQuickLoad();
     } else if (e.code === "Escape") {
       setShootMode(false);
-      drawerUI.close();
+      drawerUI.closeAll();
       pendingClick = null;
       bridge.queueCommand(LAYOUT.CMD_CANCEL_PATH);
       bridge.step();
@@ -690,11 +793,17 @@ async function boot() {
   );
 
   dom.btnPickup.addEventListener("click", dispatchQuickPickup);
-  dom.btnInv.addEventListener("click", () => { drawerUI.toggleTab("inventory"); drawerUI.render(bridge); });
-  dom.btnCraft.addEventListener("click", () => { drawerUI.toggleTab("crafting"); drawerUI.render(bridge); });
-  dom.btnDrawerClose.addEventListener("click", () => drawerUI.close());
+  dom.btnInv.addEventListener("click", () => { drawerUI.toggleInventory(); drawerUI.render(bridge); });
+  dom.btnInvClose.addEventListener("click", () => { drawerUI.invOpen = false; drawerUI._syncVisibility(); });
+  dom.btnCraft.addEventListener("click", () => { drawerUI.toggleCrafting(); drawerUI.render(bridge); });
+  dom.btnCraftClose.addEventListener("click", () => { drawerUI.craftOpen = false; drawerUI._syncVisibility(); });
+  dom.btnSkills.addEventListener("click", () => { drawerUI.toggleSkills(); drawerUI.render(bridge); });
+  dom.btnSkillsClose.addEventListener("click", () => { drawerUI.skillsOpen = false; drawerUI._syncVisibility(); });
   dom.btnShoot.addEventListener("click", () => setShootMode(!shootMode));
   dom.btnEndTurn.addEventListener("click", dispatchEndTurn);
+  dom.btnSave.addEventListener("click", doQuickSave);
+  dom.btnLoad.addEventListener("click", doQuickLoad);
+  dom.btnGoLoad.addEventListener("click", doQuickLoad);
   dom.btnRestart.addEventListener("click", () => startNewRun((runSeed + 97) | 0));
   dom.btnGoRestart.addEventListener("click", () => startNewRun((runSeed + 97) | 0));
 

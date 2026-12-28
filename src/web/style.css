@@ -1,6 +1,6 @@
 :root {
   --bg: #090c0f;
-  --panel-bg: rgba(14, 20, 25, 0.90);
+  --panel-bg: rgba(13, 19, 24, 0.92);
   --panel-border: rgba(140, 175, 190, 0.24);
   --text: #e0eaef;
   --muted: #8ea1ac;
@@ -8,14 +8,11 @@
   --amber: #f79e33;
   --red: #ef4d4a;
   --green: #45d87e;
+  --purple: #b58cff;
   --accent-dim: rgba(62, 240, 228, 0.16);
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+* { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {
   width: 100%;
@@ -28,12 +25,7 @@ html, body {
   user-select: none;
 }
 
-#gl-canvas {
-  display: block;
-  width: 100vw;
-  height: 100vh;
-  cursor: crosshair;
-}
+#gl-canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
 
 #hit-vignette {
   position: fixed;
@@ -43,10 +35,7 @@ html, body {
   transition: box-shadow 260ms ease-out;
   z-index: 5;
 }
-
-#hit-vignette.flash {
-  box-shadow: inset 0 0 110px rgba(239, 77, 74, 0.58);
-}
+#hit-vignette.flash { box-shadow: inset 0 0 110px rgba(239, 77, 74, 0.58); }
 
 #fx-layer {
   position: fixed;
@@ -69,7 +58,6 @@ html, body {
   white-space: nowrap;
   will-change: transform, opacity;
 }
-
 .float-text.dmg-enemy  { color: #ffe45e; border-color: rgba(255, 224, 84, 0.85); font-size: 15px; }
 .float-text.dmg-player { color: #ff6b6b; border-color: rgba(255, 77, 77, 0.92); background: rgba(42, 8, 10, 0.94); font-size: 16px; }
 .float-text.heal       { color: #5effa2; border-color: rgba(77, 255, 149, 0.85); font-size: 14px; }
@@ -77,6 +65,7 @@ html, body {
 .float-text.alert      { color: #ffb347; border-color: rgba(255, 159, 67, 0.90); background: rgba(38, 22, 6, 0.94); font-size: 14px; }
 .float-text.kill       { color: #52ff9e; border-color: rgba(69, 245, 147, 0.92); background: rgba(8, 32, 18, 0.94); font-size: 15px; }
 .float-text.loot       { color: #ffd978; border-color: rgba(255, 209, 102, 0.78); font-size: 13px; }
+.float-text.levelup    { color: #d5b8ff; border-color: rgba(181, 140, 255, 0.92); background: rgba(24, 14, 42, 0.95); font-size: 15px; }
 
 .panel {
   position: fixed;
@@ -91,72 +80,82 @@ html, body {
   top: 10px;
   left: 10px;
   right: 10px;
-  padding: 7px 12px;
+  padding: 6px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .title {
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .badge {
   font-size: 10px;
-  padding: 2px 6px;
+  padding: 2px 5px;
   border-radius: 4px;
   background: var(--accent-dim);
   color: var(--cyan);
   border: 1px solid rgba(62, 240, 228, 0.35);
 }
 
-.vitals-group {
-  display: flex;
-  gap: 12px;
-  align-items: center;
+.sector-badge {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.bar-widget {
-  min-width: 135px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.bleed-badge {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(239, 77, 74, 0.9);
+  color: #fff;
+  margin-left: 4px;
 }
 
-.ap-widget { min-width: 185px; }
+.vitals-group { display: flex; gap: 10px; align-items: center; }
+.bar-widget { min-width: 118px; display: flex; flex-direction: column; gap: 3px; }
+.mini-bar   { min-width: 82px; }
+.ap-widget  { min-width: 145px; }
 
 .bar-label {
   display: flex;
   justify-content: space-between;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--muted);
 }
-
 .bar-label strong { color: var(--text); }
 
 .bar-track {
   position: relative;
-  height: 8px;
+  height: 7px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.09);
   overflow: hidden;
 }
-
 .bar-fill {
   position: absolute;
   left: 0; top: 0; bottom: 0;
   width: 100%;
   transition: width 110ms ease-out;
 }
-
-.bar-fill.hp { background: linear-gradient(90deg, #b8292f, #f05454); }
-.bar-fill.ap { background: linear-gradient(90deg, #25b8c7, var(--cyan)); }
+.bar-fill.hp      { background: linear-gradient(90deg, #b8292f, #f05454); }
+.bar-fill.hunger  { background: linear-gradient(90deg, #b86e22, #f2b44b); }
+.bar-fill.stamina { background: linear-gradient(90deg, #2d8a4e, #4de083); }
+.bar-fill.ap      { background: linear-gradient(90deg, #25b8c7, var(--cyan)); }
+.bar-fill.xp      { background: linear-gradient(90deg, #7c52d6, var(--purple)); }
 
 .bar-preview {
   position: absolute;
@@ -166,22 +165,13 @@ html, body {
   pointer-events: none;
 }
 
-.stats {
-  display: flex;
-  gap: 12px;
-  color: var(--muted);
-}
-
+.stats { display: flex; gap: 10px; color: var(--muted); font-size: 12px; }
 .stats strong { color: var(--text); }
 .stats strong.ok { color: var(--cyan); }
 .stats strong.multi { color: var(--amber); }
 .stats strong.blocked { color: var(--red); }
 
-.controls {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
+.controls { display: flex; gap: 5px; flex-wrap: wrap; }
 
 button {
   background: rgba(255, 255, 255, 0.06);
@@ -190,80 +180,80 @@ button {
   border-radius: 4px;
   padding: 4px 8px;
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   cursor: pointer;
 }
-
-button:hover:not(:disabled) {
-  background: var(--accent-dim);
-  border-color: var(--cyan);
-}
-
-button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-button.active-mode {
-  background: rgba(239, 77, 74, 0.28);
-  border-color: var(--red);
-  color: #ffc3c2;
-}
-
-button.active-tab {
-  background: var(--accent-dim);
-  border-color: var(--cyan);
-  color: var(--cyan);
-}
-
-button.loot-ready {
-  background: rgba(247, 158, 51, 0.22);
-  border-color: var(--amber);
-  color: #ffe09e;
-}
+button:hover:not(:disabled) { background: var(--accent-dim); border-color: var(--cyan); }
+button:disabled { opacity: 0.4; cursor: not-allowed; }
+button.active-mode { background: rgba(239, 77, 74, 0.28); border-color: var(--red); color: #ffc3c2; }
+button.active-tab  { background: var(--accent-dim); border-color: var(--cyan); color: var(--cyan); }
+button.loot-ready  { background: rgba(247, 158, 51, 0.22); border-color: var(--amber); color: #ffe09e; }
+button.sp-ready    { background: rgba(181, 140, 255, 0.24); border-color: var(--purple); color: #e4d4ff; }
 
 .btn-primary { border-color: rgba(62, 240, 228, 0.45); }
 .btn-good    { border-color: rgba(69, 216, 126, 0.55); color: #9effc4; }
 .btn-dim     { color: var(--muted); }
 
-/* Right-hand Inventory & Crafting Drawer (strictly YOUR gear, pockets & crafting) */
-#side-drawer {
+/* TOP-LEFT Contextual Nearby Loot Panel — never collides with right-side Inventory/Crafting! */
+#proximity-panel {
+  top: 64px;
+  left: 12px;
+  width: 340px;
+  max-height: 330px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-color: rgba(247, 158, 51, 0.52);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.58);
+  z-index: 10;
+}
+.proximity-header { color: #ffd166 !important; border-bottom-color: rgba(247, 158, 51, 0.30) !important; }
+
+/* Independent Right-Side Inventory Panel */
+#inventory-panel {
   top: 64px;
   right: 12px;
-  bottom: 48px;
-  width: 390px;
+  bottom: 44px;
+  width: 372px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   z-index: 10;
 }
 
-/* Auto-appearing Contextual Proximity Loot Panel (shifts left when Inventory is open!) */
-#proximity-panel {
+/* Independent Crafting Panel — sits cleanly beside Inventory when BOTH are open! */
+#crafting-panel {
+  top: 64px;
   right: 12px;
   bottom: 44px;
-  width: 340px;
-  max-height: 360px;
+  width: 365px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-color: rgba(247, 158, 51, 0.48);
-  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
   transition: right 140ms ease-out;
   z-index: 10;
 }
+#crafting-panel.beside-inv { right: 394px; }
+.craft-header { color: #7ef7b4 !important; border-bottom-color: rgba(69, 216, 126, 0.30) !important; }
 
-#proximity-panel.drawer-open {
-  right: 414px;
+/* Centered Skill Tree & Perks Panel */
+#skills-panel {
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(680px, 92vw);
+  max-height: calc(100vh - 130px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-color: rgba(181, 140, 255, 0.45);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.72);
+  z-index: 15;
 }
-
-.proximity-header {
-  color: #ffd166 !important;
-  border-bottom-color: rgba(247, 158, 51, 0.30) !important;
-}
+.skills-header { color: var(--purple) !important; border-bottom-color: rgba(181, 140, 255, 0.32) !important; }
 
 .drawer-header {
-  padding: 8px 12px;
+  padding: 7px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -276,19 +266,57 @@ button.loot-ready {
 }
 
 .drawer-body {
-  padding: 10px 12px;
+  padding: 10px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
-.drawer-section {
+/* Visually distinct cards inside Inventory so Equipped Gear, Pockets & Backpack stand apart instantly! */
+.inv-card {
+  border-radius: 6px;
+  padding: 8px 9px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
+.inv-card.gear-card {
+  background: linear-gradient(180deg, rgba(35, 68, 82, 0.36), rgba(18, 30, 38, 0.42));
+  border-color: rgba(62, 240, 228, 0.34);
+  border-left: 3px solid var(--cyan);
+}
+
+.inv-card.pockets-card {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(170, 195, 210, 0.22);
+  border-left: 3px solid #7d96a6;
+}
+
+.inv-card.pack-card {
+  background: rgba(156, 126, 78, 0.11);
+  border-color: rgba(212, 180, 122, 0.34);
+  border-left: 3px solid #d4b47a;
+}
+
+.card-banner {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+}
+.gear-card .card-banner    { color: var(--cyan); }
+.pockets-card .card-banner { color: #c4d7e2; }
+.pack-card .card-banner    { color: #e5c991; }
+
+.drawer-section { display: flex; flex-direction: column; gap: 6px; }
 .section-title {
   font-size: 11px;
   text-transform: uppercase;
@@ -299,28 +327,20 @@ button.loot-ready {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   padding-bottom: 3px;
 }
+.section-title.corpse-title { color: #ff9f9c; border-bottom-color: rgba(239, 77, 74, 0.35); }
 
 .equip-slot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 8px;
+  padding: 5px 7px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(8, 13, 18, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.08);
   font-size: 12px;
 }
-
-.equip-slot.equipped {
-  border-color: rgba(62, 240, 228, 0.32);
-}
-
-.slot-label {
-  display: inline-block;
-  width: 68px;
-  color: var(--muted);
-  font-size: 11px;
-}
+.equip-slot.equipped { border-color: rgba(62, 240, 228, 0.35); }
+.slot-label { display: inline-block; width: 64px; color: var(--muted); font-size: 10px; text-transform: uppercase; }
 
 .item-row, .recipe-row {
   display: flex;
@@ -329,115 +349,83 @@ button.loot-ready {
   gap: 8px;
   padding: 6px 8px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(8, 12, 16, 0.50);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
+.item-row.ground      { border-color: rgba(247, 158, 51, 0.42); background: rgba(247, 158, 51, 0.08); }
+.item-row.corpse-loot { border-color: rgba(239, 77, 74, 0.50); background: rgba(239, 77, 74, 0.10); }
+.recipe-row.ready     { border-color: rgba(69, 216, 126, 0.48); background: rgba(69, 216, 126, 0.09); }
+.recipe-row.missing   { opacity: 0.78; }
 
-.item-row.ground {
-  border-color: rgba(247, 158, 51, 0.42);
-  background: rgba(247, 158, 51, 0.08);
-}
-
-.item-row.corpse-loot {
-  border-color: rgba(239, 77, 74, 0.50);
-  background: rgba(239, 77, 74, 0.10);
-}
-
-.section-title.corpse-title {
-  color: #ff9f9c;
-  border-bottom-color: rgba(239, 77, 74, 0.35);
-}
-
-.slot-left, .item-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
+.slot-left, .item-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .item-icon {
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-  background: rgba(8, 12, 16, 0.65);
+  width: 28px; height: 28px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 4px; background: rgba(8, 12, 16, 0.70);
   border: 1px solid rgba(140, 175, 190, 0.22);
 }
+.item-icon svg { width: 24px; height: 24px; display: block; }
 
-.item-icon svg {
-  width: 24px;
-  height: 24px;
-  display: block;
-}
-
-.qty-badge {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 800;
-  padding: 0 5px;
-  border-radius: 3px;
-  background: rgba(62, 240, 228, 0.18);
-  color: var(--cyan);
-  border: 1px solid rgba(62, 240, 228, 0.35);
-}
-
-.recipe-row.ready {
-  border-color: rgba(69, 216, 126, 0.40);
-  background: rgba(69, 216, 126, 0.07);
-}
-
-.recipe-row.missing {
-  opacity: 0.65;
-}
-
-.item-info {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.item-name {
-  font-weight: 700;
-  font-size: 12px;
-}
-
-.item-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
+.item-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.item-name { font-weight: 700; font-size: 12px; }
+.item-tags, .recipe-req-list { display: flex; flex-wrap: wrap; gap: 4px; }
 
 .tag-chip {
-  font-size: 9px;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: rgba(62, 240, 228, 0.12);
-  color: #a7dce6;
+  font-size: 9px; padding: 1px 5px; border-radius: 3px;
+  background: rgba(62, 240, 228, 0.12); color: #a7dce6;
   border: 1px solid rgba(62, 240, 228, 0.25);
 }
 
-.recipe-reqs {
-  font-size: 11px;
-  color: var(--amber);
+.req-pill {
+  font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 3px;
+  border: 1px solid transparent;
+}
+.req-pill.met     { background: rgba(69, 216, 126, 0.16); color: #7ef7b4; border-color: rgba(69, 216, 126, 0.45); }
+.req-pill.unmet   { background: rgba(239, 77, 74, 0.16);  color: #ff9c99; border-color: rgba(239, 77, 74, 0.48); }
+
+.qty-badge {
+  display: inline-block; font-size: 11px; font-weight: 800; padding: 0 5px;
+  border-radius: 3px; background: rgba(62, 240, 228, 0.18); color: var(--cyan);
+  border: 1px solid rgba(62, 240, 228, 0.35);
 }
 
-.recipe-desc {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.item-actions {
-  display: flex;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
+.recipe-desc { font-size: 11px; color: var(--muted); }
+.item-actions { display: flex; gap: 4px; flex-shrink: 0; }
 .muted { color: var(--muted); }
 .empty-note { font-size: 11px; color: var(--muted); font-style: italic; }
+
+/* Skill Tree Grid */
+.skills-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.skill-branch {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(181, 140, 255, 0.24);
+  border-radius: 6px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.skill-head { display: flex; justify-content: space-between; align-items: baseline; }
+.skill-head strong { color: var(--purple); font-size: 13px; }
+.skill-desc { font-size: 11px; color: var(--muted); }
+.perk-card {
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(8, 12, 16, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.perk-card.unlocked { border-color: rgba(69, 216, 126, 0.55); background: rgba(69, 216, 126, 0.10); }
+.perk-card.available { border-color: rgba(181, 140, 255, 0.55); }
+.perk-name { font-weight: 700; font-size: 12px; }
+.perk-desc { font-size: 10px; color: var(--muted); }
 
 .cursor-badge {
   position: fixed;
@@ -452,7 +440,6 @@ button.loot-ready {
   transform: translate(14px, -24px);
   z-index: 12;
 }
-
 .cursor-badge.hidden, .hidden { display: none !important; }
 .cursor-badge.ok      { color: var(--cyan); border-color: rgba(62, 240, 228, 0.45); }
 .cursor-badge.multi   { color: var(--amber); border-color: rgba(247, 158, 51, 0.50); }
@@ -460,57 +447,33 @@ button.loot-ready {
 .cursor-badge.combat  { color: #ff8a80; border-color: rgba(239, 77, 74, 0.75); }
 
 #gameover-banner {
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  padding: 24px 32px;
-  text-align: center;
+  top: 50%; left: 50%; transform: translate(-50%, -50%);
+  padding: 24px 32px; text-align: center;
   border-color: rgba(239, 77, 74, 0.65);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.75);
   z-index: 20;
 }
-
 #gameover-banner h2 { color: var(--red); letter-spacing: 0.14em; margin-bottom: 8px; }
 #gameover-banner p  { color: var(--muted); margin-bottom: 16px; }
 
 #hud-log {
-  left: 12px;
-  bottom: 44px;
-  width: 390px;
-  max-height: 200px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  left: 12px; bottom: 42px; width: 390px; max-height: 185px;
+  display: flex; flex-direction: column; overflow: hidden;
 }
-
 .panel-header {
-  padding: 5px 10px;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--muted);
+  padding: 5px 10px; font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--muted);
   border-bottom: 1px solid var(--panel-border);
 }
-
 #log-list {
-  list-style: none;
-  padding: 6px 10px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
+  list-style: none; padding: 6px 10px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 4px; font-size: 12px;
 }
-
 #log-list li .tick  { color: var(--cyan); margin-right: 6px; }
 #log-list li.warn   { color: var(--amber); }
 #log-list li.combat { color: #ff8b85; }
 #log-list li.good   { color: var(--green); }
 
 #hud-help {
-  left: 12px;
-  bottom: 10px;
-  padding: 5px 10px;
-  color: var(--muted);
-  font-size: 11px;
+  left: 12px; bottom: 10px; padding: 5px 10px; color: var(--muted); font-size: 11px;
 }

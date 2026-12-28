@@ -27,6 +27,10 @@ const ICONS = {
   12: `<svg viewBox="0 0 28 28"><path d="M10 8V6a4 4 0 0 1 8 0v2" fill="none" stroke="#9a7d52" stroke-width="2"/><rect x="6" y="8" width="16" height="16" rx="3" fill="#9c7e4e" stroke="#182026" stroke-width="1.5"/><rect x="9" y="14" width="10" height="7" rx="1.5" fill="#7a6139" stroke="#182026" stroke-width="1.2"/><path d="M6 12h16" stroke="#d4b47a" stroke-width="1.4"/></svg>`,
   // 13: Iron Cleaver
   13: `<svg viewBox="0 0 28 28"><path d="M10 6h12v11c0 1.5-1 2.5-2.5 2.5H10V6z" fill="#cfdbe3" stroke="#182026" stroke-width="1.5"/><circle cx="19" cy="9" r="1.4" fill="#182026"/><path d="M10 16l-5 5 2.5 2.5 5-5z" fill="#7d4a26" stroke="#182026" stroke-width="1.4"/></svg>`,
+  // 14: Canned Rations
+  14: `<svg viewBox="0 0 28 28"><ellipse cx="14" cy="8" rx="8" ry="3" fill="#b7c6cf" stroke="#182026" stroke-width="1.4"/><path d="M6 8v12c0 1.7 3.6 3 8 3s8-1.3 8-3V8" fill="#6b8068" stroke="#182026" stroke-width="1.4"/><rect x="6" y="12" width="16" height="5" fill="#d99b43" opacity="0.88"/></svg>`,
+  // 15: Trail Meal
+  15: `<svg viewBox="0 0 28 28"><path d="M5 14h18c0 5.5-3.8 9-9 9s-9-3.5-9-9z" fill="#8f633a" stroke="#182026" stroke-width="1.5"/><circle cx="11" cy="12" r="3" fill="#4cd678"/><circle cx="16" cy="11" r="3.2" fill="#e8a142"/><circle cx="19" cy="13" r="2.2" fill="#e65353"/></svg>`,
 };
 
 const FALLBACK_ICON = `<svg viewBox="0 0 28 28"><rect x="5" y="5" width="18" height="18" rx="3" fill="#6b7f8c" stroke="#182026" stroke-width="1.5"/></svg>`;

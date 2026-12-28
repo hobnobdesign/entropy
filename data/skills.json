@@ -1,0 +1,90 @@
+{
+  "skills": [
+    {
+      "id": 0,
+      "name": "Athletics",
+      "desc": "Gained by walking & slogging through mud. +4% speed & +8 carry cap per level."
+    },
+    {
+      "id": 1,
+      "name": "Melee",
+      "desc": "Gained by melee strikes. +2 melee dmg & +2% hit chance per level."
+    },
+    {
+      "id": 2,
+      "name": "Marksmanship",
+      "desc": "Gained by ranged shots. +2 ranged dmg & +3% hit chance per level."
+    },
+    {
+      "id": 3,
+      "name": "Survival",
+      "desc": "Gained by chopping trees, crafting & bandaging. -6% craft AP & +4 heal per level."
+    }
+  ],
+  "perks": [
+    {
+      "id": 0,
+      "skillId": 0,
+      "tier": 1,
+      "reqPerk": -1,
+      "name": "Mud Runner",
+      "desc": "Cuts Mud AP cost by 35% (180 → 117 AP) and halves movement stamina drain."
+    },
+    {
+      "id": 1,
+      "skillId": 0,
+      "tier": 2,
+      "reqPerk": 0,
+      "name": "Pack Mule",
+      "desc": "+50 carry capacity and +50 Max AP per turn (550 AP)."
+    },
+    {
+      "id": 2,
+      "skillId": 1,
+      "tier": 1,
+      "reqPerk": -1,
+      "name": "Heavy Strike",
+      "desc": "+6 melee damage and +18% melee critical hit chance (1.5x dmg)."
+    },
+    {
+      "id": 3,
+      "skillId": 1,
+      "tier": 2,
+      "reqPerk": 2,
+      "name": "Iron Skin",
+      "desc": "+25 Max HP and reduces hostile bleed infliction chance by half."
+    },
+    {
+      "id": 4,
+      "skillId": 2,
+      "tier": 1,
+      "reqPerk": -1,
+      "name": "Steady Aim",
+      "desc": "+12% ranged hit chance and +1 ranged weapon reach."
+    },
+    {
+      "id": 5,
+      "skillId": 2,
+      "tier": 2,
+      "reqPerk": 4,
+      "name": "Deadeye",
+      "desc": "+8 ranged damage and +22% ranged critical hit chance (1.5x dmg)."
+    },
+    {
+      "id": 6,
+      "skillId": 3,
+      "tier": 1,
+      "reqPerk": -1,
+      "name": "Lumberjack",
+      "desc": "Chopping trees costs 60 AP (down from 110) and yields +1 bonus Wood."
+    },
+    {
+      "id": 7,
+      "skillId": 3,
+      "tier": 2,
+      "reqPerk": 6,
+      "name": "Field Medic",
+      "desc": "Bandages & salves heal +50% more HP and cost 30 less AP."
+    }
+  ]
+}

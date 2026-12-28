@@ -146,17 +146,60 @@
     )
   )
 
-  ;; Advance world_tick by `delta`, run dynamic NPC timeline, and refresh FOV (with danger interrupts).
+  ;; Advance world_tick by `delta`, run survival vitals, pump dynamic NPC timeline, and refresh FOV.
   (func $advance_world_time (param $delta i32)
     (local $new_tick i32)
     (if (i32.gt_s (local.get $delta) (i32.const 0))
       (then
         (local.set $new_tick (i32.add (i32.load (global.get $HDR_WORLD_TICK)) (local.get $delta)))
         (i32.store (global.get $HDR_WORLD_TICK) (local.get $new_tick))
+        (call $vitals_tick (local.get $delta))
         (call $turn_advance_npcs (local.get $new_tick))
       )
     )
     (drop (call $fov_recompute (i32.const 1)))
+  )
+
+  ;; Seamlessly stream into a neighboring open-world procedural sector (sx, sy),
+  ;; preserving ALL player vitals, equipment, inventory, backpack, skills & perks!
+  (func $stream_to_sector (param $new_sx i32) (param $new_sy i32) (param $entry_x i32) (param $entry_y i32)
+    (local $pid i32)
+    (local $taddr i32)
+
+    (i32.store (global.get $HDR_SECTOR_X) (local.get $new_sx))
+    (i32.store (global.get $HDR_SECTOR_Y) (local.get $new_sy))
+    (i32.store (global.get $HDR_ACTIVE_PATH_LEN) (i32.const 0))
+    (i32.store (global.get $HDR_ACTIVE_PATH_IDX) (i32.const 0))
+
+    (call $ecs_clear_npcs_for_sector)
+    (call $items_clear_world_items_for_sector)
+    (call $world_generate_sector (local.get $new_sx) (local.get $new_sy))
+
+    ;; Ensure player entry tile is clear & passable, then place player there
+    (if (i32.eqz (call $world_is_passable (local.get $entry_x) (local.get $entry_y)))
+      (then
+        (call $world_set_tile (local.get $entry_x) (local.get $entry_y) (global.get $TERRAIN_GRASS) (global.get $WALL_NONE) (i32.const 0) (global.get $COST_GRASS))
+      )
+    )
+    (local.set $pid (i32.load (global.get $HDR_PLAYER_ID)))
+    (i32.store16 (i32.add (global.get $ENT_X_BASE) (i32.shl (local.get $pid) (i32.const 1))) (local.get $entry_x))
+    (i32.store16 (i32.add (global.get $ENT_Y_BASE) (i32.shl (local.get $pid) (i32.const 1))) (local.get $entry_y))
+    (i32.store (global.get $HDR_PLAYER_X) (local.get $entry_x))
+    (i32.store (global.get $HDR_PLAYER_Y) (local.get $entry_y))
+    (local.set $taddr (call $world_tile_addr (local.get $entry_x) (local.get $entry_y)))
+    (i32.store16 (i32.add (local.get $taddr) (global.get $TILE_OFF_OCCUPANT)) (local.get $pid))
+
+    (call $ecs_spawn_sector_enemies (local.get $new_sx) (local.get $new_sy))
+    (call $items_spawn_sector_loot (local.get $new_sx) (local.get $new_sy))
+    (drop (call $fov_recompute (i32.const 0)))
+
+    (call $push_event
+      (global.get $EVT_SECTOR_CHANGED) (local.get $pid)
+      (local.get $new_sx) (local.get $new_sy)
+      (local.get $entry_x) (local.get $entry_y)
+      (i32.const 0) (i32.const 0)
+    )
+    (call $set_dirty (global.get $DIRTY_ALL))
   )
 
   ;; End current turn: flush unused AP to world_tick (advancing dynamic NPCs!),
@@ -299,6 +342,48 @@
       )
     )
 
+    ;; Usage-based Athletics XP & Stamina spend (extra XP & stamina in Mud, mitigated by Mud Runner!)
+    (if (i32.eq (call $world_tile_terrain (local.get $nx) (local.get $ny)) (global.get $TERRAIN_MUD))
+      (then
+        (call $skill_add_xp (global.get $SKILL_ATHLETICS) (i32.const 14))
+        (call $vitals_spend_stamina (select (i32.const 10) (i32.const 24) (call $has_perk (global.get $PERK_MUD_RUNNER))))
+      )
+      (else
+        (call $skill_add_xp (global.get $SKILL_ATHLETICS) (i32.const 6))
+        (call $vitals_spend_stamina (select (i32.const 4) (i32.const 8) (call $has_perk (global.get $PERK_MUD_RUNNER))))
+      )
+    )
+
+    ;; Open-world border crossing -> seamlessly stream neighboring sector!
+    (if (i32.eqz (local.get $nx))
+      (then
+        (call $spend_player_ap (local.get $cost) (i32.const 0))
+        (call $stream_to_sector (i32.sub (i32.load (global.get $HDR_SECTOR_X)) (i32.const 1)) (i32.load (global.get $HDR_SECTOR_Y)) (i32.const 62) (local.get $ny))
+        (return (i32.const 1))
+      )
+    )
+    (if (i32.eq (local.get $nx) (i32.sub (global.get $WORLD_W) (i32.const 1)))
+      (then
+        (call $spend_player_ap (local.get $cost) (i32.const 0))
+        (call $stream_to_sector (i32.add (i32.load (global.get $HDR_SECTOR_X)) (i32.const 1)) (i32.load (global.get $HDR_SECTOR_Y)) (i32.const 1) (local.get $ny))
+        (return (i32.const 1))
+      )
+    )
+    (if (i32.eqz (local.get $ny))
+      (then
+        (call $spend_player_ap (local.get $cost) (i32.const 0))
+        (call $stream_to_sector (i32.load (global.get $HDR_SECTOR_X)) (i32.sub (i32.load (global.get $HDR_SECTOR_Y)) (i32.const 1)) (local.get $nx) (i32.const 62))
+        (return (i32.const 1))
+      )
+    )
+    (if (i32.eq (local.get $ny) (i32.sub (global.get $WORLD_H) (i32.const 1)))
+      (then
+        (call $spend_player_ap (local.get $cost) (i32.const 0))
+        (call $stream_to_sector (i32.load (global.get $HDR_SECTOR_X)) (i32.add (i32.load (global.get $HDR_SECTOR_Y)) (i32.const 1)) (local.get $nx) (i32.const 1))
+        (return (i32.const 1))
+      )
+    )
+
     (call $push_event
       (global.get $EVT_ENTITY_MOVED)
       (i32.load (global.get $HDR_PLAYER_ID))
@@ -308,7 +393,7 @@
       (i32.sub (i32.load (global.get $HDR_PLAYER_AP)) (local.get $cost))
     )
 
-    ;; Advance dynamic timeline (NPCs act, FOV updates & may interrupt remaining path)
+    ;; Advance dynamic timeline (NPCs act, vitals tick, FOV updates & may interrupt remaining path)
     (call $spend_player_ap (local.get $cost) (i32.const 1))
     (i32.const 1)
   )
@@ -336,7 +421,9 @@
       (then (return (i32.const 0)))
     )
 
-    (call $resolve_melee (i32.load (global.get $HDR_PLAYER_ID)) (local.get $target_id) (i32.const 90))
+    (call $resolve_melee (i32.load (global.get $HDR_PLAYER_ID)) (local.get $target_id)
+      (call $calc_player_hit_chance (local.get $px) (local.get $py) (local.get $tx) (local.get $ty))
+    )
     (call $spend_player_ap (local.get $ap_cost) (i32.const 0))
     (i32.const 1)
   )
@@ -392,9 +479,11 @@
     (i32.store (global.get $HDR_MAGIC)          (global.get $ABI_MAGIC))
     (i32.store (global.get $HDR_VERSION)        (global.get $ABI_VERSION))
     (i32.store (global.get $HDR_WORLD_TICK)     (i32.const 0))
-    (i32.store (global.get $HDR_RNG_STATE)
+    (i32.store (global.get $HDR_WORLD_SEED)
       (select (i32.const 1337) (local.get $seed) (i32.eqz (local.get $seed)))
     )
+    (i32.store (global.get $HDR_SECTOR_X)       (i32.const 0))
+    (i32.store (global.get $HDR_SECTOR_Y)       (i32.const 0))
     (i32.store (global.get $HDR_PLAYER_ID)      (i32.const 1))
     (i32.store (global.get $HDR_TURN_STATE)     (global.get $TURN_WAITING_FOR_PLAYER))
     (i32.store (global.get $HDR_TURN_NUMBER)    (i32.const 1))
@@ -403,13 +492,17 @@
     (i32.store (global.get $HDR_PLAYER_SPEED)   (global.get $DEFAULT_SPEED))
     (i32.store (global.get $HDR_PLAYER_HP)      (global.get $PLAYER_DEFAULT_HP))
     (i32.store (global.get $HDR_PLAYER_MAX_HP)  (global.get $PLAYER_DEFAULT_HP))
+    (i32.store (global.get $HDR_PLAYER_HUNGER)  (global.get $VITAL_MAX))
+    (i32.store (global.get $HDR_PLAYER_STAMINA) (global.get $VITAL_MAX))
+    (i32.store (global.get $HDR_PLAYER_BLEED)   (i32.const 0))
     (i32.store (global.get $HDR_PLAYER_X)       (i32.const 32))
     (i32.store (global.get $HDR_PLAYER_Y)       (i32.const 32))
     (i32.store (global.get $HDR_HOVER_X)        (i32.const -1))
     (i32.store (global.get $HDR_HOVER_Y)        (i32.const -1))
     (i32.store (global.get $HDR_HOVER_ENTITY)   (i32.const -1))
 
-    (call $world_generate_test_map)
+    (call $skills_init)
+    (call $world_generate_sector (i32.const 0) (i32.const 0))
 
     ;; Spawn player into slot 1 at (32, 32)
     (drop
@@ -419,11 +512,20 @@
         (global.get $PLAYER_DEFAULT_HP) (global.get $DEFAULT_SPEED) (i32.const 18)
       )
     )
-    (call $ecs_spawn_initial_enemies)
+    (call $ecs_spawn_sector_enemies (i32.const 0) (i32.const 0))
     (call $items_spawn_initial_world_loot)
+    (call $skills_recalc_derived)
 
-    ;; Initial Fog of War pass (no danger interrupts on turn 1 spawn)
     (drop (call $fov_recompute (i32.const 0)))
+    (call $pack_world_scene)
+    (call $set_dirty (global.get $DIRTY_ALL))
+  )
+
+  ;; Called by JS immediately after loading a binary Save snapshot into WASM memory.
+  (func $post_load_refresh (export "post_load_refresh")
+    (call $skills_recalc_derived)
+    (call $items_recalc_stats)
+    (call $recompute_hover_info)
     (call $pack_world_scene)
     (call $set_dirty (global.get $DIRTY_ALL))
   )
@@ -693,6 +795,13 @@
             (if (i32.eq (local.get $type) (global.get $CMD_PICKUP_ALL))
               (then
                 (if (call $cmd_pickup_all)
+                  (then (local.set $need_repack (i32.const 1)))
+                )
+              )
+            )
+            (if (i32.eq (local.get $type) (global.get $CMD_UNLOCK_PERK))
+              (then
+                (if (call $cmd_unlock_perk (local.get $arg0))
                   (then (local.set $need_repack (i32.const 1)))
                 )
               )
