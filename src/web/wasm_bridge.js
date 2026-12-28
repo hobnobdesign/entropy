@@ -13,7 +13,7 @@ export class WasmBridge {
     this._refreshViews();
   }
 
-  static async load(url = "/build/game.wasm") {
+  static async load(url = "build/game.wasm") {
     const imports = {
       env: {
         log_i32(tag, val) {

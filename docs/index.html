@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Entropy — Open-World Survival</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+  <div id="hit-vignette"></div>
+  <div id="fx-layer"></div>
+
+  <!-- Slim Top-Left Atmospheric Bar + Quiet Menu Toggles (hotkeys primary!) -->
+  <header id="hud-top-left" class="panel">
+    <div class="title">
+      <span class="brand-mark">ENTROPY</span>
+      <span id="stat-sector" class="sector-badge">Sector 0, 0</span>
+      <span id="stat-time" class="time-badge">Day 1 · Morning</span>
+      <span class="kill-badge" title="Hostiles defeated">☠ <strong id="stat-kills">0</strong></span>
+    </div>
+    <div class="top-menus">
+      <button id="btn-inv" class="btn-subtle" type="button" title="Toggle Inventory (I)">Inv <span class="key-hint">I</span></button>
+      <button id="btn-craft" class="btn-subtle" type="button" title="Toggle Crafting (B)">Craft <span class="key-hint">B</span></button>
+      <button id="btn-skills" class="btn-subtle" type="button" title="Toggle Skills &amp; Perks (K)">Skills <span class="key-hint">K</span></button>
+    </div>
+    <div class="top-utils">
+      <button id="btn-mute" class="btn-subtle" type="button" title="Toggle Audio (M)">🔊</button>
+      <button id="btn-save" class="btn-subtle" type="button" title="Quick Save (F5)">Save</button>
+      <button id="btn-load" class="btn-subtle" type="button" title="Load Save (F9)">Load</button>
+      <button id="btn-restart" class="btn-subtle" type="button" title="Start New Run (R)">New</button>
+    </div>
+  </header>
+
+  <!-- Active Status Effect Icons (directly under Top-Left bar; click any chip for treatment guide) -->
+  <div id="status-bar" class="status-bar"></div>
+
+  <!-- Fixed Top-Right Map Hover Inspector: dedicated exclusively to what's under your cursor on the map! -->
+  <aside id="hover-inspector" class="panel">
+    <div id="hover-inspector-body" class="hover-inspector-body"></div>
+  </aside>
+
+  <!-- Contextual Nearby Loot Panel: floats UP TOP cleanly to the left of right-side panels -->
+  <aside id="proximity-panel" class="panel hidden">
+    <div class="drawer-header proximity-header">
+      <span id="proximity-title">Nearby Loot</span>
+      <button id="btn-take-all" class="btn-good" type="button">Take All [G]</button>
+    </div>
+    <div id="proximity-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Independent Right-Side Inventory Panel (below Top-Right Map Inspector) -->
+  <aside id="inventory-panel" class="panel hidden">
+    <div class="drawer-header">
+      <span>Your Gear &amp; Inventory</span>
+      <button id="btn-inv-close" type="button">✕</button>
+    </div>
+    <div id="inventory-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Independent Crafting Panel (docks neatly beside Inventory when BOTH are open) -->
+  <aside id="crafting-panel" class="panel hidden">
+    <div class="drawer-header craft-header">
+      <span>Tag-Based Crafting</span>
+      <button id="btn-craft-close" type="button">✕</button>
+    </div>
+    <div id="crafting-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Skill Tree & Perks Panel (hotkey K) -->
+  <aside id="skills-panel" class="panel hidden">
+    <div class="drawer-header skills-header">
+      <span id="skills-title">Skills &amp; Perks</span>
+      <button id="btn-skills-close" type="button">✕</button>
+    </div>
+    <div id="skills-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Floating Click Selection Menu for Inventory & Crafting Items (includes ? More Info!) -->
+  <div id="item-action-menu" class="panel item-action-menu hidden" role="menu"></div>
+
+  <!-- Clickable Context / Help Modal for Status Effects & Items -->
+  <div id="context-modal-backdrop" class="modal-backdrop hidden">
+    <div id="context-modal" class="panel context-modal">
+      <div class="drawer-header context-header">
+        <span id="context-modal-title">Details</span>
+        <button id="btn-context-close" type="button">✕</button>
+      </div>
+      <div id="context-modal-body" class="context-modal-body"></div>
+    </div>
+  </div>
+
+  <div id="gameover-banner" class="panel hidden">
+    <h2>YOU HAVE FALLEN</h2>
+    <p id="gameover-summary">Survived 1 turn · 0 hostiles defeated.</p>
+    <div style="display:flex; gap:10px; justify-content:center;">
+      <button id="btn-gameover-load" type="button">Load Last Save</button>
+      <button id="btn-gameover-restart" class="btn-primary" type="button">Restart Run (R)</button>
+    </div>
+  </div>
+
+  <!-- Compact Bottom-Left Combat & Survival Log -->
+  <aside id="hud-log" class="panel">
+    <div class="panel-header">Survival Log</div>
+    <ul id="log-list"></ul>
+  </aside>
+
+  <!-- Sleek Bottom-Center Survivor Cockpit (Vitals + Turn/AP Core + Quick Field Controls) -->
+  <section id="player-cockpit" class="panel" aria-label="Survivor Status and Field Controls">
+    <!-- Zone 1: Iconized Vital Gauges -->
+    <div class="cockpit-vitals">
+      <div id="vital-hp" class="vital-row" title="Health — reaches 0 and you fall">
+        <span class="vital-icon hp-ico" aria-hidden="true">
+          <svg viewBox="0 0 20 20"><path d="M10 17.2s-6.8-4.2-6.8-8.8A3.8 3.8 0 0 1 10 5.9a3.8 3.8 0 0 1 6.8 2.5c0 4.6-6.8 8.8-6.8 8.8z" fill="#ef4d4a" stroke="#470e10" stroke-width="1.2"/></svg>
+        </span>
+        <div class="vital-meter">
+          <div class="vital-head"><span>HP</span><strong id="stat-hp">100/100</strong></div>
+          <div class="bar-track vital-track"><div id="hp-bar-fill" class="bar-fill hp"></div></div>
+        </div>
+      </div>
+
+      <div id="vital-food" class="vital-row" title="Food — eat rations, roasted meat, or herbs">
+        <span class="vital-icon food-ico" aria-hidden="true">
+          <svg viewBox="0 0 20 20"><path d="M13.5 3.5c2.2 0 3.5 1.8 3.2 4.2-.3 2.2-2 3.8-4.4 4.1l-3.2 3.2c-.8.8-2 .8-2.8 0l-.3-.3c-.8-.8-.8-2 0-2.8l3.2-3.2c.3-2.4 1.9-4.1 4.1-4.4l.2-.8z" fill="#f2b44b" stroke="#4f2c08" stroke-width="1.2"/><circle cx="5.2" cy="14.8" r="1.4" fill="#e8dcc8"/><circle cx="6.8" cy="16.2" r="1.4" fill="#e8dcc8"/></svg>
+        </span>
+        <div class="vital-meter">
+          <div class="vital-head"><span>Food</span><strong id="stat-hunger">100%</strong></div>
+          <div class="bar-track vital-track"><div id="hunger-bar-fill" class="bar-fill hunger"></div></div>
+        </div>
+      </div>
+
+      <div id="vital-water" class="vital-row" title="Water — scoop ponds with a Water Vessel &amp; boil at a Campfire">
+        <span class="vital-icon water-ico" aria-hidden="true">
+          <svg viewBox="0 0 20 20"><path d="M10 2.2S4.5 9 4.5 12.8a5.5 5.5 0 0 0 11 0C15.5 9 10 2.2 10 2.2z" fill="#45d4ff" stroke="#0d3b54" stroke-width="1.2"/><path d="M7.6 12.5c0 1.4.8 2.4 2 2.6" stroke="#c8f4ff" stroke-width="1.3" fill="none" stroke-linecap="round"/></svg>
+        </span>
+        <div class="vital-meter">
+          <div class="vital-head"><span>Water</span><strong id="stat-thirst">100%</strong></div>
+          <div class="bar-track vital-track"><div id="thirst-bar-fill" class="bar-fill water"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cockpit-divider"></div>
+
+    <!-- Zone 2: Turn & Action Point Core -->
+    <div class="cockpit-ap-core">
+      <div class="ap-core-top">
+        <span class="turn-pill">TURN <strong id="stat-turn">1</strong></span>
+        <span class="ap-readout">
+          <svg class="ap-bolt" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.2L3.5 9h4.2l-1.2 5.8L12.5 7H8.3l1.2-5.8z" fill="#3ef0e4"/></svg>
+          <strong id="stat-ap">500/500</strong>
+        </span>
+      </div>
+      <div class="bar-track ap-track">
+        <div id="ap-bar-fill" class="bar-fill ap"></div>
+        <div id="ap-bar-preview" class="bar-preview"></div>
+      </div>
+      <button id="btn-end-turn" class="btn-primary btn-end-turn" type="button">End Turn <kbd>Space</kbd></button>
+    </div>
+
+    <div class="cockpit-divider"></div>
+
+    <!-- Zone 3: Quick Field Actions & Weight Readout -->
+    <div class="cockpit-field">
+      <div class="dock-row">
+        <button id="btn-water" class="hidden" type="button" title="Fill empty Water Vessel from adjacent pond">Fill Water</button>
+        <button id="btn-pickup" type="button">Loot [G]</button>
+        <button id="btn-shoot" type="button">Shoot [F]</button>
+      </div>
+      <div class="carry-pill" title="Pocket &amp; Backpack Carry Weight">
+        Pkt <strong id="stat-carry">0/80</strong>
+        <span id="stat-pack-wrap" class="hidden">· Pack <strong id="stat-pack">0/100</strong></span>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

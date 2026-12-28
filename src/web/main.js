@@ -132,10 +132,10 @@ function simulatePathTurns(steps, currentAp, maxAp) {
 
 async function boot() {
   const [bridge, itemsJson, recipesJson, skillsJson] = await Promise.all([
-    WasmBridge.load("/build/game.wasm"),
-    fetch("/data/items.json", { cache: "no-store" }).then((r) => r.json()),
-    fetch("/data/recipes.json", { cache: "no-store" }).then((r) => r.json()),
-    fetch("/data/skills.json", { cache: "no-store" }).then((r) => r.json()),
+    WasmBridge.load("build/game.wasm"),
+    fetch("data/items.json", { cache: "no-store" }).then((r) => r.json()),
+    fetch("data/recipes.json", { cache: "no-store" }).then((r) => r.json()),
+    fetch("data/skills.json", { cache: "no-store" }).then((r) => r.json()),
   ]);
 
   const itemMap = new Map(itemsJson.map((it) => [it.id, it]));

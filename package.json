@@ -8,6 +8,7 @@
     "build": "node tools/build.mjs",
     "test": "node --test tests/sim.test.mjs",
     "dev": "node tools/dev_server.mjs",
+    "dist": "node tools/dist.mjs",
     "check": "node tools/build.mjs && node --test tests/sim.test.mjs"
   }
 }
