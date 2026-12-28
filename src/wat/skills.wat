@@ -263,9 +263,11 @@
         (br_if $done (i32.eq (i32.load (global.get $HDR_TURN_STATE)) (global.get $TURN_GAME_OVER)))
         (local.set $acc (i32.sub (local.get $acc) (i32.const 150)))
 
-        ;; Hunger drains 5/1000 per pulse; Thirst drains faster (8/1000 per pulse)!
-        (local.set $hunger (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_HUNGER)) (i32.const 5))))
-        (local.set $thirst (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_THIRST)) (i32.const 8))))
+        ;; Balanced organic drain across a 4,000-tick day:
+        ;;   Food:  12/150t (~32%/day -> ~1 meal/day to stay Well-Fed, ~3.1 days to starve)
+        ;;   Water: 16/150t (~43%/day -> ~1-2 drinks/day, ~2.3 days to dehydrate)
+        (local.set $hunger (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_HUNGER)) (i32.const 12))))
+        (local.set $thirst (call $max_i32 (i32.const 0) (i32.sub (i32.load (global.get $HDR_PLAYER_THIRST)) (i32.const 16))))
         (i32.store (global.get $HDR_PLAYER_HUNGER) (local.get $hunger))
         (i32.store (global.get $HDR_PLAYER_THIRST) (local.get $thirst))
 

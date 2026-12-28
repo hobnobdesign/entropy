@@ -479,6 +479,8 @@ export class DrawerUI {
     this.dom.btnSkills.textContent =
       skillState.points > 0 ? `Skills (+${skillState.points}) [K]` : "Skills (K)";
     this.dom.btnSkills.classList.toggle("sp-ready", skillState.points > 0);
+    this.dom.btnCraft.classList.toggle("fire-ready", nearFire && !this.craftOpen);
+    this.dom.btnCraft.textContent = nearFire ? "🔥 Craft (B)" : "Craft (B)";
     this.dom.carryText.textContent = `${pktWt}/${pktCap}`;
     if (this.dom.packWrap && this.dom.packText) {
       this.dom.packWrap.classList.toggle("hidden", packCap <= 0);

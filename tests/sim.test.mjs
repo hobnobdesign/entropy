@@ -942,3 +942,64 @@ test("Day/Night cycle dims ambient light & vision at night, and crafting/equippi
   const durAfter = sim.view.getInt16(tAddr + LAYOUT.ITEM_OFF_DUR, true);
   assert.ok(durAfter < durBefore, `Lit Torch must burn down while equipped (${durBefore} -> ${durAfter})`);
 });
+
+test("drinking Clean Water stored in Backpack returns empty Water Vessel to the exact same Backpack & flags EVT_HEAL", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Spawn & equip Canvas Backpack (defId=12), then place Clean Water (defId=21) inside it
+  const bpId = 152;
+  const bpAddr = LAYOUT.ITEMS_BASE + bpId * LAYOUT.ITEM_INST_STRIDE;
+  sim.view.setUint16(bpAddr + LAYOUT.ITEM_OFF_DEF_ID, 12, true);
+  sim.view.setUint8(bpAddr + LAYOUT.ITEM_OFF_LOC, LAYOUT.ILOC_INVENTORY);
+  sim.view.setInt16(bpAddr + LAYOUT.ITEM_OFF_QTY, 1, true);
+  sim.view.setInt16(bpAddr + LAYOUT.ITEM_OFF_OWNER, 1, true);
+  sim.queueCommand(LAYOUT.CMD_EQUIP_ITEM, bpId);
+  sim.exports.step();
+  assert.equal(sim.readHdr(LAYOUT.HDR_EQ_BACKPACK_ITEM), bpId, "Canvas Backpack must be equipped");
+
+  const waterId = 153;
+  const wAddr = LAYOUT.ITEMS_BASE + waterId * LAYOUT.ITEM_INST_STRIDE;
+  sim.view.setUint16(wAddr + LAYOUT.ITEM_OFF_DEF_ID, 21, true);
+  sim.view.setUint8(wAddr + LAYOUT.ITEM_OFF_LOC, LAYOUT.ILOC_IN_CONTAINER);
+  sim.view.setInt16(wAddr + LAYOUT.ITEM_OFF_Y, bpId, true);
+  sim.view.setInt16(wAddr + LAYOUT.ITEM_OFF_QTY, 1, true);
+  sim.view.setInt16(wAddr + LAYOUT.ITEM_OFF_OWNER, 1, true);
+
+  // Drop Thirst and drink Clean Water straight from Backpack
+  sim.view.setInt32(LAYOUT.HEADER_BASE + LAYOUT.HDR_PLAYER_THIRST, 350, true);
+  sim.queueCommand(LAYOUT.CMD_USE_ITEM, waterId);
+  sim.exports.step();
+
+  const events = sim.readEvents();
+  const healEv = events.find((e) => e.type === LAYOUT.EVT_HEAL);
+  assert.ok(healEv, "Drinking water must emit EVT_HEAL");
+  assert.ok((healEv.flags & 2) !== 0, "EVT_HEAL must set returned_bottle flag bit (2)");
+  assert.ok(sim.readHdr(LAYOUT.HDR_PLAYER_THIRST) >= 900, "Drinking Clean Water must restore Thirst");
+
+  const returnedVessel = sim.readAllItems().find(
+    (it) => it.loc === LAYOUT.ILOC_IN_CONTAINER && it.y === bpId && it.defId === 19
+  );
+  assert.ok(returnedVessel, "Empty Water Vessel (defId=19) must return directly into the Canvas Backpack!");
+});
+
+test("distant unseen entities moving within hearing range emit EVT_ENTITY_SOUND with terrain, distance & LOS flags", async () => {
+  const sim = await loadSim();
+  sim.exports.init(1337);
+
+  // Advance several turns while entities roam behind buildings/trees around Sector (0,0)
+  const soundEvents = [];
+  for (let i = 0; i < 6; i++) {
+    sim.queueCommand(LAYOUT.CMD_WAIT);
+    sim.exports.step();
+    for (const ev of sim.readEvents()) {
+      if (ev.type === LAYOUT.EVT_ENTITY_SOUND) soundEvents.push(ev);
+    }
+  }
+
+  assert.ok(soundEvents.length > 0, "Expected at least one EVT_ENTITY_SOUND from nearby unseen entities moving behind walls/trees");
+  const sample = soundEvents[0];
+  assert.ok(sample.x1 >= 1 && sample.x1 <= 10, `Expected valid hearing distance (${sample.x1})`);
+  assert.ok(sample.y1 >= 0 && sample.y1 <= 4, `Expected valid terrain ID (${sample.y1})`);
+  assert.ok(sample.value >= 1, `Expected valid entity kind (${sample.value})`);
+});

@@ -565,6 +565,7 @@ export const SCHEMA = {
   EVT_ITEM_BROKEN:       24, // value=def_id
   EVT_ITEM_SPOILED:      25, // value=def_id
   EVT_ITEM_REPAIRED:     26, // value=def_id, flags=new_dur
+  EVT_ENTITY_SOUND:      27, // x0=ex, y0=ey, x1=dist, y1=terrain, value=kind, flags=los_clear(0/1)
 
   // Sprite IDs
   SPRITE_TILE_DIAMOND:     0,

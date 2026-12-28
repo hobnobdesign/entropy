@@ -2,6 +2,7 @@ import { LAYOUT } from "./generated_layout.js";
 import { WasmBridge } from "./wasm_bridge.js";
 import { IsoRenderer } from "./renderer.js";
 import { DrawerUI } from "./ui.js";
+import { SoundEngine } from "./audio.js";
 import { saveToIndexedDB, loadFromIndexedDB } from "./save_manager.js";
 
 const dom = {
@@ -10,6 +11,9 @@ const dom = {
   fxLayer:            document.getElementById("fx-layer"),
   sectorBadge:        document.getElementById("stat-sector"),
   timeBadge:          document.getElementById("stat-time"),
+  vitalHp:            document.getElementById("vital-hp"),
+  vitalFood:          document.getElementById("vital-food"),
+  vitalWater:         document.getElementById("vital-water"),
   hpText:             document.getElementById("stat-hp"),
   hpFill:             document.getElementById("hp-bar-fill"),
   hungerText:         document.getElementById("stat-hunger"),
@@ -24,6 +28,7 @@ const dom = {
   packWrap:           document.getElementById("stat-pack-wrap"),
   packText:           document.getElementById("stat-pack"),
   kills:              document.getElementById("stat-kills"),
+  btnMute:            document.getElementById("btn-mute"),
   statusBar:          document.getElementById("status-bar"),
   hoverInspectorBody: document.getElementById("hover-inspector-body"),
   contextBackdrop:    document.getElementById("context-modal-backdrop"),
@@ -138,6 +143,21 @@ async function boot() {
   bridge.packGameData(itemsJson, recipesJson);
 
   const renderer = new IsoRenderer(dom.canvas);
+  const audio = new SoundEngine();
+
+  function unlockAudio() { audio.unlock(); }
+  function toggleMuteAudio() {
+    audio.unlock();
+    const muted = audio.toggleMute();
+    dom.btnMute.textContent = muted ? "🔇" : "🔊";
+    dom.btnMute.classList.toggle("muted-audio", muted);
+  }
+  function calcIsoPan(tx, ty) {
+    const px = bridge.readHdr(LAYOUT.HDR_PLAYER_X);
+    const py = bridge.readHdr(LAYOUT.HDR_PLAYER_Y);
+    const isoDx = (tx - px) - (ty - py);
+    return Math.max(-0.9, Math.min(0.9, isoDx * 0.14));
+  }
 
   let runSeed = 1337;
   let shootMode = false;
@@ -189,13 +209,14 @@ async function boot() {
   }
 
   const drawerUI = new DrawerUI(dom, itemMap, recipesJson, skillsJson, (action, id) => {
+    unlockAudio();
     if (action === "pickup") bridge.queueCommand(LAYOUT.CMD_PICKUP_ITEM, id);
     else if (action === "pickup_all") bridge.queueCommand(LAYOUT.CMD_PICKUP_ALL);
-    else if (action === "drop") bridge.queueCommand(LAYOUT.CMD_DROP_ITEM, id);
+    else if (action === "drop") { audio.playDrop(); bridge.queueCommand(LAYOUT.CMD_DROP_ITEM, id); }
     else if (action === "equip") bridge.queueCommand(LAYOUT.CMD_EQUIP_ITEM, id);
     else if (action === "use") bridge.queueCommand(LAYOUT.CMD_USE_ITEM, id);
     else if (action === "repair") bridge.queueCommand(LAYOUT.CMD_REPAIR_ITEM, id);
-    else if (action === "stash") bridge.queueCommand(LAYOUT.CMD_STASH_ITEM, id);
+    else if (action === "stash") { audio.playUiClick(); bridge.queueCommand(LAYOUT.CMD_STASH_ITEM, id); }
     else if (action === "craft") bridge.queueCommand(LAYOUT.CMD_CRAFT_RECIPE, id);
     else if (action === "unlock_perk") bridge.queueCommand(LAYOUT.CMD_UNLOCK_PERK, id);
     else return;
@@ -586,21 +607,38 @@ async function boot() {
           fromX: ev.x0, fromY: ev.y0, toX: ev.x1, toY: ev.y1,
           curX: ev.x0, curY: ev.y0, curZ: 0.45, t: 0, duration: STEP_TWEEN_SEC,
         });
+        const terrain = bridge.exports.world_tile_terrain(ev.x1, ev.y1);
         if (ev.actorId === playerId) {
           playerVis.x = ev.x0;
           playerVis.y = ev.y0;
+          audio.playFootstep(terrain, { pan: 0, volume: 0.62 });
+        } else {
+          const px = bridge.readHdr(LAYOUT.HDR_PLAYER_X);
+          const py = bridge.readHdr(LAYOUT.HDR_PLAYER_Y);
+          const dist = Math.max(Math.abs(ev.x1 - px), Math.abs(ev.y1 - py));
+          const ent = bridge.readEntity(ev.actorId);
+          if (ent && dist <= 10) {
+            audio.playDistantEntityStep(ev.x1 - px, ev.y1 - py, dist, terrain, ent.kind, true);
+          }
         }
+      } else if (ev.type === LAYOUT.EVT_ENTITY_SOUND) {
+        // Unseen entity moving within hearing range -> stereo-panned, distance-attenuated, wall-muffled sound!
+        const px = bridge.readHdr(LAYOUT.HDR_PLAYER_X);
+        const py = bridge.readHdr(LAYOUT.HDR_PLAYER_Y);
+        audio.playDistantEntityStep(ev.x0 - px, ev.y0 - py, ev.x1, ev.y1, ev.value, ev.flags !== 0);
       } else if (ev.type === LAYOUT.EVT_SECTOR_CHANGED) {
         entityTweens.clear();
         pendingClick = null;
         playerVis.x = ev.x1;
         playerVis.y = ev.y1;
         renderer.centerOnTile(ev.x1, ev.y1);
+        audio.playSectorTravel();
         appendLog(tick, `Entered Sector (${ev.x0}, ${ev.y0})!`, "good");
         spawnPopup(ev.x1, ev.y1, `SECTOR (${ev.x0}, ${ev.y0})`, "levelup", 1.5);
       } else if (ev.type === LAYOUT.EVT_DANGER_SPOTTED) {
         const name = KIND_NAMES[ev.value] || "Hostile";
         pendingClick = null;
+        audio.playDangerSpot();
         appendLog(tick, `DANGER! Spotted ${name} at (${ev.x0}, ${ev.y0}) — walk halted.`, "warn");
         spawnPopup(ev.x0, ev.y0, "SPOTTED!", "alert", 1.3);
       } else if (ev.type === LAYOUT.EVT_MELEE_ATTACK) {
@@ -617,11 +655,13 @@ async function boot() {
           r: isPlayer ? 0.55 : 1.0, g: isPlayer ? 0.96 : 0.30, b: isPlayer ? 1.0 : 0.25,
           age: 0, dur: 0.14,
         });
+        audio.playMelee(ev.value > 0, isPlayer);
         if (ev.value > 0) {
           if (isPlayer) {
             appendLog(tick, `Melee hit ${tgtName} for ${ev.value} dmg (${hitChance}% hit)!`, "good");
             spawnPopup(ev.x1, ev.y1, `-${ev.value} (${hitChance}%)`, "dmg-enemy", 1.4);
           } else if (hitPlayer) {
+            audio.playPlayerHurt();
             appendLog(tick, `${atkName} hits you for ${ev.value} dmg (${hitChance}% hit)!`, "combat");
             spawnPopup(ev.x1, ev.y1, `-${ev.value} (${hitChance}%)`, "dmg-player", 1.45);
             flashDamageVignette();
@@ -642,6 +682,15 @@ async function boot() {
         const hitEntity = targetId > 0 && targetId !== 0xFFFF;
         const atkEnt = !isPlayer ? bridge.readEntity(ev.actorId) : null;
         const atkName = isPlayer ? "You" : (atkEnt ? (KIND_NAMES[atkEnt.kind] || "Raider") : "Raider");
+        let isRifle = false;
+        if (isPlayer) {
+          const eqR = bridge.readHdr(LAYOUT.HDR_EQ_RANGED_ITEM);
+          const rIt = bridge.readAllItems().find((i) => i.id === eqR);
+          isRifle = rIt ? rIt.defId === 11 : false;
+        } else if (atkEnt) {
+          isRifle = atkEnt.weaponDef === 11;
+        }
+        audio.playRanged(isRifle, isPlayer ? 0 : calcIsoPan(ev.x0, ev.y0));
         activeTracers.push({
           x0: ev.x0, y0: ev.y0, x1: ev.x1, y1: ev.y1,
           r: isPlayer ? 1.0 : 1.0, g: isPlayer ? 0.88 : 0.34, b: isPlayer ? 0.38 : 0.24,
@@ -652,6 +701,7 @@ async function boot() {
             appendLog(tick, `Ranged hit for ${ev.value} dmg (${hitChance}% hit)!`, "good");
             spawnPopup(ev.x1, ev.y1, `-${ev.value} (${hitChance}%)`, "dmg-enemy", 1.4);
           } else if (hitPlayer) {
+            audio.playPlayerHurt();
             appendLog(tick, `${atkName} shot you for ${ev.value} dmg (${hitChance}% hit)!`, "combat");
             spawnPopup(ev.x1, ev.y1, `-${ev.value} SHOT`, "dmg-player", 1.5);
             flashDamageVignette();
@@ -667,17 +717,21 @@ async function boot() {
         }
       } else if (ev.type === LAYOUT.EVT_BLEED_TICK) {
         const cause = ev.flags === 1 ? "Bleeding" : ev.flags === 2 ? "Dehydration" : "Starvation";
+        audio.playPlayerHurt();
         appendLog(tick, `${cause} deals ${ev.value} damage!`, "combat");
         spawnPopup(ev.x0, ev.y0, `-${ev.value} ${cause.toUpperCase()}`, "dmg-player", 1.25);
         flashDamageVignette();
       } else if (ev.type === LAYOUT.EVT_WATER_COLLECTED) {
+        audio.playWaterScoop();
         appendLog(tick, "Collected Dirty Pond Water! Build a Campfire to purify it safely.", "good");
         spawnPopup(ev.x0, ev.y0, "+Dirty Water", "loot", 1.3);
       } else if (ev.type === LAYOUT.EVT_CAMPFIRE_LIT) {
+        audio.playCampfireLit();
         appendLog(tick, `Lit a Campfire at (${ev.x0}, ${ev.y0})! Stand nearby to Purify Water & Roast Meat.`, "good");
         spawnPopup(ev.x0, ev.y0, "CAMPFIRE LIT!", "levelup", 1.45);
       } else if (ev.type === LAYOUT.EVT_ITEM_BROKEN) {
         const def = itemMap.get(ev.value);
+        audio.playBlocked();
         appendLog(tick, `Your ${def ? def.name : "weapon"} BROKE from wear!`, "combat");
         spawnPopup(ev.x0, ev.y0, "WEAPON BROKE!", "alert", 1.5);
       } else if (ev.type === LAYOUT.EVT_ITEM_SPOILED) {
@@ -686,10 +740,12 @@ async function boot() {
         spawnPopup(ev.x0, ev.y0, "FOOD SPOILED", "alert", 1.3);
       } else if (ev.type === LAYOUT.EVT_ITEM_REPAIRED) {
         const def = itemMap.get(ev.value);
+        audio.playCraft();
         appendLog(tick, `Repaired ${def ? def.name : "weapon"} (Durability: ${ev.flags}).`, "good");
         spawnPopup(ev.x0, ev.y0, "REPAIRED!", "heal", 1.3);
       } else if (ev.type === LAYOUT.EVT_ENTITY_DIED) {
         entityTweens.delete(ev.actorId);
+        audio.playDeath(ev.actorId === playerId ? 0 : calcIsoPan(ev.x0, ev.y0));
         if (ev.actorId === playerId) {
           appendLog(tick, "You were slain in the ruins.", "combat");
           const turns = bridge.readHdr(LAYOUT.HDR_TURN_NUMBER);
@@ -707,32 +763,42 @@ async function boot() {
         const qty = Math.max(1, (ev.flags >>> 16) & 0xFFFF);
         const fromCorpse = (ev.flags & 1) !== 0;
         const qtyStr = qty > 1 ? ` ×${qty}` : "";
+        audio.playPickup();
         appendLog(tick, `${fromCorpse ? "Looted" : "Picked up"} ${name}${qtyStr}.`, "good");
         spawnPopup(ev.x0, ev.y0, `+${name}${qtyStr}`, "loot", 1.2);
       } else if (ev.type === LAYOUT.EVT_ITEM_EQUIPPED) {
         const def = itemMap.get(ev.value);
+        const isWeapon = def ? (def.tags.includes("WEAPON_MELEE") || def.tags.includes("WEAPON_RANGED")) : false;
+        audio.playEquip(isWeapon);
         appendLog(tick, `Equipped ${def ? def.name : "gear"}.`);
       } else if (ev.type === LAYOUT.EVT_HEAL) {
         const hungerAdd = (ev.flags >>> 16) & 0xFFFF;
         const thirstAdd = (ev.flags >>> 8) & 0xFF;
         const curedBleed = (ev.flags & 1) !== 0;
+        const returnedBottle = (ev.flags & 2) !== 0;
+        if (thirstAdd > 0 && hungerAdd === 0) audio.playDrink(ev.value < 0);
+        else if (hungerAdd > 0) audio.playEat();
+        else audio.playHeal();
         const parts = [];
         if (ev.value > 0) parts.push(`+${ev.value} HP`);
         if (ev.value < 0) parts.push(`${ev.value} HP (Dirty!)`);
         if (hungerAdd > 0) parts.push(`+${hungerAdd}% Food`);
         if (thirstAdd > 0) parts.push(`+${thirstAdd}% Water`);
         if (curedBleed) parts.push("Bleed Stopped");
+        if (returnedBottle) parts.push("Empty Bottle kept");
         const label = parts.join(" · ") || "Restored";
         appendLog(tick, `Consumed item (${label}).`, ev.value < 0 ? "warn" : "good");
-        spawnPopup(ev.x0, ev.y0, label, ev.value < 0 ? "dmg-player" : "heal", 1.35);
+        spawnPopup(ev.x0, ev.y0, label, ev.value < 0 ? "dmg-player" : "heal", 1.45);
       } else if (ev.type === LAYOUT.EVT_CRAFTED) {
         const def = itemMap.get(ev.value);
         const name = def ? def.name : "Item";
+        audio.playCraft();
         appendLog(tick, `Crafted ${name}!`, "good");
         spawnPopup(ev.x0, ev.y0, `CRAFTED: ${name}`, "heal", 1.35);
       } else if (ev.type === LAYOUT.EVT_TREE_CHOPPED) {
         const pocketed = (ev.flags >>> 16) & 0xFFFF;
         const dropped = ev.flags & 0xFFFF;
+        audio.playTreeChop();
         if (dropped === 0) {
           appendLog(tick, `Felled Pine Tree (+${pocketed} Wooden Branch in pockets).`, "good");
           spawnPopup(ev.x0, ev.y0, `+${pocketed} Wood`, "loot", 1.25);
@@ -746,19 +812,26 @@ async function boot() {
       } else if (ev.type === LAYOUT.EVT_LEVEL_UP) {
         const sk = skillMap.get(ev.value);
         const sname = sk ? sk.name : "Skill";
+        audio.playLevelUp();
         appendLog(tick, `LEVEL UP! ${sname} reached Lv.${ev.flags} (+1 Skill Point! Press K).`, "good");
         spawnPopup(ev.x0, ev.y0, `${sname.toUpperCase()} LV.${ev.flags}!`, "levelup", 1.6);
       } else if (ev.type === LAYOUT.EVT_PERK_UNLOCKED) {
         const pk = perkMap.get(ev.value);
         const pname = pk ? pk.name : "Perk";
+        audio.playLevelUp();
         appendLog(tick, `Unlocked Perk: ${pname}!`, "good");
         spawnPopup(ev.x0, ev.y0, `PERK: ${pname}`, "levelup", 1.45);
       } else if (ev.type === LAYOUT.EVT_OVERBURDENED) {
+        audio.playBlocked();
         appendLog(tick, `Too heavy (${ev.value}w) — equip Canvas Backpack or drop gear!`, "warn");
       } else if (ev.type === LAYOUT.EVT_TURN_ENDED) {
+        audio.playTurnEnd();
         appendLog(tick, `Turn ${ev.x1} — AP refilled (${ev.y1}).`);
       } else if (ev.type === LAYOUT.EVT_PATH_BLOCKED) {
+        audio.playBlocked();
         appendLog(tick, `Cannot reach (${ev.x1}, ${ev.y1}).`, "warn");
+      } else if (ev.type === LAYOUT.EVT_CRAFT_FAILED) {
+        audio.playBlocked();
       }
     }
   }
@@ -801,19 +874,32 @@ async function boot() {
       const dn = bridge.readDayNight();
       const phase = getTimePhaseInfo(dn);
 
+      const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
+      const foodPct = Math.max(0, Math.min(100, hunger / 10));
+      const waterPct = Math.max(0, Math.min(100, thirst / 10));
+
       dom.sectorBadge.textContent = `Sector ${sx}, ${sy}`;
       dom.timeBadge.textContent = phase.label;
       dom.timeBadge.className = `time-badge ${phase.cls}`;
       dom.hpText.textContent = `${hp}/${maxHp}`;
-      dom.hpFill.style.width = `${Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100))}%`;
-      dom.hungerText.textContent = `${Math.round(hunger / 10)}%`;
-      dom.hungerFill.style.width = `${Math.max(0, Math.min(100, hunger / 10))}%`;
-      dom.thirstText.textContent = `${Math.round(thirst / 10)}%`;
-      dom.thirstFill.style.width = `${Math.max(0, Math.min(100, thirst / 10))}%`;
+      dom.hpFill.style.width = `${hpPct}%`;
+      dom.hungerText.textContent = `${Math.round(foodPct)}%`;
+      dom.hungerFill.style.width = `${foodPct}%`;
+      dom.thirstText.textContent = `${Math.round(waterPct)}%`;
+      dom.thirstFill.style.width = `${waterPct}%`;
+
+      dom.vitalHp.classList.toggle("vital-low", hpPct <= 35 && hpPct > 18);
+      dom.vitalHp.classList.toggle("vital-crit", hpPct <= 18);
+      dom.vitalFood.classList.toggle("vital-low", foodPct <= 35 && foodPct > 15);
+      dom.vitalFood.classList.toggle("vital-crit", foodPct <= 15);
+      dom.vitalWater.classList.toggle("vital-low", waterPct <= 35 && waterPct > 15);
+      dom.vitalWater.classList.toggle("vital-crit", waterPct <= 15);
+
       dom.turn.textContent = String(bridge.readHdr(LAYOUT.HDR_TURN_NUMBER));
       dom.apText.textContent = `${ap}/${maxAp}`;
       dom.apFill.style.width = `${Math.max(0, Math.min(100, (ap / Math.max(1, maxAp)) * 100))}%`;
       dom.kills.textContent = String(bridge.readHdr(LAYOUT.HDR_KILLS));
+      audio.updateAmbience(dn.lightLevel, dn.nearFire, dn.torchLit);
       drawerUI.renderStatusBar(bridge);
     }
 
@@ -848,21 +934,28 @@ async function boot() {
 
   window.addEventListener("resize", () => renderer.resize());
   window.addEventListener("keydown", (e) => {
+    unlockAudio();
     keys.add(e.code);
     if (e.code === "Space") {
       e.preventDefault();
       dispatchEndTurn();
+    } else if (e.code === "KeyM") {
+      toggleMuteAudio();
     } else if (e.code === "KeyF") {
+      audio.playUiClick();
       setShootMode(!shootMode);
     } else if (e.code === "KeyG") {
       dispatchQuickPickup();
     } else if (e.code === "KeyI") {
+      audio.playUiClick();
       drawerUI.toggleInventory();
       drawerUI.render(bridge);
     } else if (e.code === "KeyB") {
+      audio.playUiClick();
       drawerUI.toggleCrafting();
       drawerUI.render(bridge);
     } else if (e.code === "KeyK") {
+      audio.playUiClick();
       drawerUI.toggleSkills();
       drawerUI.render(bridge);
     } else if (e.code === "KeyC") {
@@ -892,6 +985,7 @@ async function boot() {
   });
 
   dom.canvas.addEventListener("mousedown", (e) => {
+    unlockAudio();
     if (e.button === 2 || e.button === 1) {
       dragging = true;
       lastMouseX = e.clientX;
@@ -947,25 +1041,27 @@ async function boot() {
     { passive: false }
   );
 
+  dom.btnMute.addEventListener("click", toggleMuteAudio);
   dom.btnWater.addEventListener("click", () => {
+    unlockAudio();
     bridge.queueCommand(LAYOUT.CMD_COLLECT_WATER, -1, -1);
     bridge.step();
     handleEvents();
   });
-  dom.btnPickup.addEventListener("click", dispatchQuickPickup);
-  dom.btnInv.addEventListener("click", () => { drawerUI.toggleInventory(); drawerUI.render(bridge); });
-  dom.btnInvClose.addEventListener("click", () => { drawerUI.invOpen = false; drawerUI._syncVisibility(); });
-  dom.btnCraft.addEventListener("click", () => { drawerUI.toggleCrafting(); drawerUI.render(bridge); });
-  dom.btnCraftClose.addEventListener("click", () => { drawerUI.craftOpen = false; drawerUI._syncVisibility(); });
-  dom.btnSkills.addEventListener("click", () => { drawerUI.toggleSkills(); drawerUI.render(bridge); });
-  dom.btnSkillsClose.addEventListener("click", () => { drawerUI.skillsOpen = false; drawerUI._syncVisibility(); });
-  dom.btnShoot.addEventListener("click", () => setShootMode(!shootMode));
-  dom.btnEndTurn.addEventListener("click", dispatchEndTurn);
-  dom.btnSave.addEventListener("click", doQuickSave);
-  dom.btnLoad.addEventListener("click", doQuickLoad);
-  dom.btnGoLoad.addEventListener("click", doQuickLoad);
-  dom.btnRestart.addEventListener("click", () => startNewRun((runSeed + 97) | 0));
-  dom.btnGoRestart.addEventListener("click", () => startNewRun((runSeed + 97) | 0));
+  dom.btnPickup.addEventListener("click", () => { unlockAudio(); dispatchQuickPickup(); });
+  dom.btnInv.addEventListener("click", () => { unlockAudio(); audio.playUiClick(); drawerUI.toggleInventory(); drawerUI.render(bridge); });
+  dom.btnInvClose.addEventListener("click", () => { audio.playUiClick(); drawerUI.invOpen = false; drawerUI._syncVisibility(); });
+  dom.btnCraft.addEventListener("click", () => { unlockAudio(); audio.playUiClick(); drawerUI.toggleCrafting(); drawerUI.render(bridge); });
+  dom.btnCraftClose.addEventListener("click", () => { audio.playUiClick(); drawerUI.craftOpen = false; drawerUI._syncVisibility(); });
+  dom.btnSkills.addEventListener("click", () => { unlockAudio(); audio.playUiClick(); drawerUI.toggleSkills(); drawerUI.render(bridge); });
+  dom.btnSkillsClose.addEventListener("click", () => { audio.playUiClick(); drawerUI.skillsOpen = false; drawerUI._syncVisibility(); });
+  dom.btnShoot.addEventListener("click", () => { unlockAudio(); audio.playUiClick(); setShootMode(!shootMode); });
+  dom.btnEndTurn.addEventListener("click", () => { unlockAudio(); dispatchEndTurn(); });
+  dom.btnSave.addEventListener("click", () => { unlockAudio(); audio.playUiClick(); doQuickSave(); });
+  dom.btnLoad.addEventListener("click", () => { unlockAudio(); audio.playUiClick(); doQuickLoad(); });
+  dom.btnGoLoad.addEventListener("click", () => { unlockAudio(); doQuickLoad(); });
+  dom.btnRestart.addEventListener("click", () => { unlockAudio(); audio.playUiClick(); startNewRun((runSeed + 97) | 0); });
+  dom.btnGoRestart.addEventListener("click", () => { unlockAudio(); startNewRun((runSeed + 97) | 0); });
 
   startNewRun(1337);
 

@@ -76,16 +76,16 @@ html, body {
   z-index: 8;
 }
 
-#hud-top {
-  top: 10px;
-  left: 10px;
-  right: 10px;
+/* Slim Top-Left Atmospheric Bar */
+#hud-top-left {
+  top: 12px;
+  left: 12px;
   padding: 6px 10px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+  z-index: 12;
 }
 
 .title {
@@ -94,6 +94,39 @@ html, body {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.brand-mark {
+  color: var(--cyan);
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.kill-badge {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(239, 77, 74, 0.14);
+  color: #ffb0ad;
+  border: 1px solid rgba(239, 77, 74, 0.34);
+}
+.kill-badge strong { color: #fff; }
+
+.top-utils {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.10);
+}
+#btn-mute {
+  padding: 3px 7px;
+  font-size: 12px;
+  line-height: 1.1;
+}
+#btn-mute.muted-audio {
+  opacity: 0.55;
+  border-color: rgba(239, 77, 74, 0.45);
 }
 
 .badge {
@@ -135,15 +168,15 @@ html, body {
   border-color: rgba(120, 148, 240, 0.55);
 }
 
-/* Status Effect Icon Strip (top-left below HUD bar) */
+/* Status Effect Icon Strip (top-left directly below Atmospheric Bar) */
 .status-bar {
   position: fixed;
-  top: 64px;
+  top: 54px;
   left: 12px;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  max-width: 440px;
+  max-width: 460px;
   z-index: 12;
   pointer-events: auto;
 }
@@ -171,9 +204,9 @@ html, body {
 .status-chip.night  { border-color: rgba(126, 156, 255, 0.65); color: #c4d6ff; background: rgba(20, 28, 62, 0.88); }
 .status-chip.fire   { border-color: rgba(255, 148, 52, 0.72); color: #ffc98a; background: rgba(64, 30, 10, 0.88); }
 
-/* Fixed Top-Right Hover Inspector (replaces cursor-following modals!) */
+/* Fixed Top-Right Hover Inspector (sits cleanly at top edge!) */
 #hover-inspector {
-  top: 64px;
+  top: 12px;
   right: 12px;
   width: 372px;
   height: 118px;
@@ -269,18 +302,90 @@ html, body {
   margin-left: 4px;
 }
 
-.vitals-group { display: flex; gap: 10px; align-items: center; }
-.bar-widget { min-width: 118px; display: flex; flex-direction: column; gap: 3px; }
-.mini-bar   { min-width: 82px; }
-.ap-widget  { min-width: 145px; }
+/* Ergonomic Bottom-Center Survivor Cockpit */
+#player-cockpit {
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 13px;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  border-radius: 10px;
+  background: rgba(10, 16, 22, 0.94);
+  border: 1px solid rgba(125, 185, 200, 0.34);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  z-index: 14;
+}
 
-.bar-label {
+.cockpit-divider {
+  width: 1px;
+  align-self: stretch;
+  background: linear-gradient(180deg, transparent, rgba(145, 185, 200, 0.28), transparent);
+}
+
+.cockpit-vitals {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 196px;
+}
+
+.vital-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  transition: background 180ms ease, border-color 180ms ease;
+}
+
+.vital-row.vital-low {
+  background: rgba(247, 158, 51, 0.12);
+  border-color: rgba(247, 158, 51, 0.45);
+}
+
+.vital-row.vital-crit {
+  background: rgba(239, 77, 74, 0.18);
+  border-color: rgba(239, 77, 74, 0.72);
+  animation: vitalPulse 1.35s ease-in-out infinite;
+}
+
+@keyframes vitalPulse {
+  0%, 100% { box-shadow: 0 0 0 rgba(239, 77, 74, 0.0); }
+  50%      { box-shadow: 0 0 12px rgba(239, 77, 74, 0.50); }
+}
+
+.vital-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.vital-icon svg { width: 18px; height: 18px; display: block; }
+
+.vital-meter {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vital-head {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   font-size: 11px;
   color: var(--muted);
 }
-.bar-label strong { color: var(--text); }
+.vital-head strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
 
 .bar-track {
   position: relative;
@@ -289,33 +394,125 @@ html, body {
   background: rgba(255, 255, 255, 0.09);
   overflow: hidden;
 }
+.bar-track.vital-track {
+  height: 9px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+.bar-track.ap-track {
+  height: 11px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7);
+}
 .bar-fill {
   position: absolute;
   left: 0; top: 0; bottom: 0;
   width: 100%;
   transition: width 110ms ease-out;
 }
-.bar-fill.hp      { background: linear-gradient(90deg, #b8292f, #f05454); }
-.bar-fill.hunger  { background: linear-gradient(90deg, #b86e22, #f2b44b); }
-.bar-fill.water   { background: linear-gradient(90deg, #1b7db8, #45d4ff); }
-.bar-fill.ap      { background: linear-gradient(90deg, #25b8c7, var(--cyan)); }
+.bar-fill.hp      { background: linear-gradient(90deg, #b8292f, #ff5e5e); }
+.bar-fill.hunger  { background: linear-gradient(90deg, #bf6f1d, #f7bf56); }
+.bar-fill.water   { background: linear-gradient(90deg, #167ab8, #50deff); }
+.bar-fill.ap      { background: linear-gradient(90deg, #1ea8ba, #4ef7ec); }
 .bar-fill.xp      { background: linear-gradient(90deg, #7c52d6, var(--purple)); }
 
 .bar-preview {
   position: absolute;
   top: 0; bottom: 0;
   width: 0%;
-  background: rgba(247, 158, 51, 0.80);
+  background: rgba(247, 158, 51, 0.85);
   pointer-events: none;
 }
 
-.stats { display: flex; gap: 10px; color: var(--muted); font-size: 12px; }
-.stats strong { color: var(--text); }
-.stats strong.ok { color: var(--cyan); }
-.stats strong.multi { color: var(--amber); }
-.stats strong.blocked { color: var(--red); }
+.cockpit-ap-core {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 168px;
+}
+.ap-core-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.turn-pill {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.turn-pill strong { color: var(--text); font-size: 12px; }
+.ap-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+.ap-bolt { width: 13px; height: 13px; display: block; }
+.btn-end-turn {
+  width: 100%;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(62, 240, 228, 0.14);
+  border-color: rgba(62, 240, 228, 0.52);
+  color: #dcfffd;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.btn-end-turn kbd {
+  font: inherit;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(62, 240, 228, 0.35);
+  color: var(--cyan);
+}
 
-.controls { display: flex; gap: 5px; flex-wrap: wrap; }
+.cockpit-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dock-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.dock-row button {
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.carry-pill {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-variant-numeric: tabular-nums;
+}
+.carry-pill strong { color: var(--text); }
+
+button.fire-ready {
+  border-color: rgba(255, 148, 52, 0.65);
+  color: #ffc98a;
+  background: rgba(255, 132, 36, 0.16);
+}
 
 button {
   background: rgba(255, 255, 255, 0.06);
@@ -341,7 +538,7 @@ button.sp-ready    { background: rgba(181, 140, 255, 0.24); border-color: var(--
 
 /* Contextual Nearby Loot Panel: floats UP TOP cleanly to the LEFT of open right-side windows! */
 #proximity-panel {
-  top: 64px;
+  top: 12px;
   right: 394px;
   width: 316px;
   max-height: 310px;
@@ -358,27 +555,27 @@ button.sp-ready    { background: rgba(181, 140, 255, 0.24); border-color: var(--
 
 /* Independent Right-Side Inventory Panel (below Fixed Top-Right Hover Inspector) */
 #inventory-panel {
-  top: 190px;
+  top: 138px;
   right: 12px;
-  bottom: 44px;
+  bottom: 12px;
   width: 372px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  z-index: 10;
+  z-index: 15;
 }
 
 /* Independent Crafting Panel — sits cleanly beside Inventory when BOTH are open! */
 #crafting-panel {
-  top: 190px;
+  top: 138px;
   right: 12px;
-  bottom: 44px;
+  bottom: 12px;
   width: 365px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   transition: right 140ms ease-out;
-  z-index: 10;
+  z-index: 15;
 }
 #crafting-panel.beside-inv { right: 394px; }
 .craft-header { color: #7ef7b4 !important; border-bottom-color: rgba(69, 216, 126, 0.30) !important; }
@@ -771,7 +968,7 @@ button.sp-ready    { background: rgba(181, 140, 255, 0.24); border-color: var(--
 #gameover-banner p  { color: var(--muted); margin-bottom: 16px; }
 
 #hud-log {
-  left: 12px; bottom: 42px; width: 390px; max-height: 185px;
+  left: 12px; bottom: 12px; width: 310px; max-height: 155px;
   display: flex; flex-direction: column; overflow: hidden;
 }
 .panel-header {
@@ -781,13 +978,16 @@ button.sp-ready    { background: rgba(181, 140, 255, 0.24); border-color: var(--
 }
 #log-list {
   list-style: none; padding: 6px 10px; overflow-y: auto;
-  display: flex; flex-direction: column; gap: 4px; font-size: 12px;
+  display: flex; flex-direction: column; gap: 4px; font-size: 11px;
 }
 #log-list li .tick  { color: var(--cyan); margin-right: 6px; }
 #log-list li.warn   { color: var(--amber); }
 #log-list li.combat { color: #ff8b85; }
 #log-list li.good   { color: var(--green); }
 
-#hud-help {
-  left: 12px; bottom: 10px; padding: 5px 10px; color: var(--muted); font-size: 11px;
+@media (max-width: 1180px) {
+  #hud-log { bottom: 114px; width: 280px; max-height: 125px; }
+  #player-cockpit { gap: 9px; padding: 8px 10px; }
+  .cockpit-vitals { min-width: 165px; }
+  .cockpit-ap-core { min-width: 145px; }
 }

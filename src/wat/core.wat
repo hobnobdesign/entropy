@@ -365,15 +365,14 @@
       )
     )
 
-    ;; Usage-based Athletics XP & light hydration exertion (extra XP in Mud!)
+    ;; Usage-based Athletics XP & exertion (zero hidden thirst penalty on normal walking; tiny exertion only in heavy Mud!)
     (if (i32.eq (call $world_tile_terrain (local.get $nx) (local.get $ny)) (global.get $TERRAIN_MUD))
       (then
         (call $skill_add_xp (global.get $SKILL_ATHLETICS) (i32.const 14))
-        (call $vitals_exert_thirst (select (i32.const 2) (i32.const 5) (call $has_perk (global.get $PERK_MUD_RUNNER))))
+        (call $vitals_exert_thirst (select (i32.const 1) (i32.const 2) (call $has_perk (global.get $PERK_MUD_RUNNER))))
       )
       (else
         (call $skill_add_xp (global.get $SKILL_ATHLETICS) (i32.const 6))
-        (call $vitals_exert_thirst (i32.const 1))
       )
     )
 

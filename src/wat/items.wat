@@ -1539,6 +1539,9 @@
     (local $surv_lvl i32)
     (local $dur i32)
     (local $max_d i32)
+    (local $orig_loc i32)
+    (local $orig_y i32)
+    (local $returned_bottle i32)
 
     (if (i32.or (i32.le_s (local.get $id) (i32.const 0)) (i32.ge_s (local.get $id) (global.get $MAX_ITEMS)))
       (then (return (i32.const 0)))
@@ -1635,6 +1638,11 @@
       )
     )
 
+    ;; Record container location before consuming so returned empty Water Bottle stays in the exact same pocket/pack!
+    (local.set $orig_loc (call $item_loc (local.get $id)))
+    (local.set $orig_y   (call $item_y (local.get $id)))
+    (local.set $returned_bottle (i32.const 0))
+
     ;; Consume 1 unit from stack
     (local.set $qty (call $item_qty (local.get $id)))
     (if (i32.le_s (local.get $qty) (i32.const 1))
@@ -1644,10 +1652,11 @@
       )
     )
 
-    ;; Drinking Dirty or Clean Water returns your reusable empty Water Vessel (defId=19)!
+    ;; Drinking Dirty or Clean Water ALWAYS returns your reusable empty Water Vessel (defId=19) in the same container!
     (if (i32.ne (i32.and (local.get $tags) (i32.or (global.get $TAG_WATER_DIRTY) (global.get $TAG_WATER_CLEAN))) (i32.const 0))
       (then
-        (drop (call $item_spawn (i32.const 19) (global.get $ILOC_INVENTORY) (local.get $pid) (i32.const 0) (i32.const 1) (i32.const 0)))
+        (drop (call $item_spawn (i32.const 19) (local.get $orig_loc) (local.get $pid) (local.get $orig_y) (i32.const 1) (i32.const 0)))
+        (local.set $returned_bottle (i32.const 2))
       )
     )
 
@@ -1659,7 +1668,8 @@
       (local.get $gained_hp)
       (i32.or
         (i32.shl (local.get $hunger_add) (i32.const 16))
-        (i32.or (i32.shl (local.get $thirst_add) (i32.const 8)) (local.get $cured_bleed))
+        (i32.or (i32.shl (local.get $thirst_add) (i32.const 8))
+                (i32.or (local.get $cured_bleed) (local.get $returned_bottle)))
       )
     )
     (if (i32.ne (i32.and (local.get $tags) (global.get $TAG_MEDICAL)) (i32.const 0))
@@ -1747,6 +1757,9 @@
     (local $tags i32)
     (local $dur i32)
     (local $max_d i32)
+    (local $orig_loc i32)
+    (local $orig_y i32)
+    (local $returned_bottle i32)
     (local $new_dur i32)
     (local $mat_tag i32)
     (local $scan i32)
@@ -1892,7 +1905,7 @@
       (local.get $qty)
       (i32.or (i32.shl (local.get $fit_qty) (i32.const 16)) (local.get $drop_qty))
     )
-    (call $vitals_exert_thirst (i32.const 12))
+    (call $vitals_exert_thirst (i32.const 4))
     (call $items_wear_weapon (i32.load (global.get $HDR_EQ_MELEE_ITEM)) (i32.const 1))
     (call $skill_add_xp (global.get $SKILL_SURVIVAL) (i32.const 24))
     (call $spend_player_ap (local.get $chop_ap) (i32.const 0))

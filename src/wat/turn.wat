@@ -146,7 +146,7 @@
 
     (if (local.get $is_player)
       (then
-        (call $vitals_exert_thirst (i32.const 8))
+        (call $vitals_exert_thirst (i32.const 3))
         (call $items_wear_weapon (i32.load (global.get $HDR_EQ_MELEE_ITEM)) (i32.const 1))
         (call $skill_add_xp (global.get $SKILL_MELEE) (select (i32.const 20) (i32.const 7) (i32.gt_s (local.get $dmg) (i32.const 0))))
       )
@@ -283,6 +283,45 @@
     )
   )
 
+  ;; Emit a spatial distant-footstep audio cue when an unseen entity moves within hearing range!
+  (func $emit_distant_step_sound (param $id i32) (param $nx i32) (param $ny i32)
+    (local $px i32)
+    (local $py i32)
+    (local $dist i32)
+    (local $kind i32)
+    (local $hear_rad i32)
+    (local $has_los i32)
+
+    (local.set $px (i32.load (global.get $HDR_PLAYER_X)))
+    (local.set $py (i32.load (global.get $HDR_PLAYER_Y)))
+    (local.set $dist (call $chebyshev_dist (local.get $px) (local.get $py) (local.get $nx) (local.get $ny)))
+    (local.set $kind (call $ent_kind (local.get $id)))
+
+    ;; Heavy creatures (Brute, Bear, Bison) thunder further (10 tiles); Hares are quiet (5 tiles); others 8 tiles!
+    (local.set $hear_rad (i32.const 8))
+    (if (i32.or (i32.eq (local.get $kind) (global.get $KIND_BRUTE))
+                (i32.or (i32.eq (local.get $kind) (global.get $KIND_BEAR))
+                        (i32.eq (local.get $kind) (global.get $KIND_BISON))))
+      (then (local.set $hear_rad (i32.const 10)))
+    )
+    (if (i32.eq (local.get $kind) (global.get $KIND_HARE))
+      (then (local.set $hear_rad (i32.const 5)))
+    )
+
+    (if (i32.le_s (local.get $dist) (local.get $hear_rad))
+      (then
+        (local.set $has_los (call $los_clear (local.get $px) (local.get $py) (local.get $nx) (local.get $ny)))
+        (call $push_event
+          (global.get $EVT_ENTITY_SOUND)
+          (local.get $id)
+          (local.get $nx) (local.get $ny)
+          (local.get $dist) (call $world_tile_terrain (local.get $nx) (local.get $ny))
+          (local.get $kind) (local.get $has_los)
+        )
+      )
+    )
+  )
+
   ;; Pick the best single adjacent step for NPC `id` toward (mode=0) or away from (mode=1) point (gx, gy).
   ;; Returns tick cost spent (always > 0).
   (func $ai_step_steer (param $id i32) (param $gx i32) (param $gy i32) (param $away i32) (result i32)
@@ -389,6 +428,9 @@
           (local.get $step_cost) (i32.const 0)
         )
         (call $set_dirty (global.get $DIRTY_RENDER))
+      )
+      (else
+        (call $emit_distant_step_sound (local.get $id) (local.get $best_x) (local.get $best_y))
       )
     )
 
@@ -520,6 +562,9 @@
               (i32.const 120) (i32.const 0)
             )
             (call $set_dirty (global.get $DIRTY_RENDER))
+          )
+          (else
+            (call $emit_distant_step_sound (local.get $id) (local.get $nx) (local.get $ny))
           )
         )
       )
